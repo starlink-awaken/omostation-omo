@@ -272,9 +272,11 @@ def acquire_locks(
                 yaml.safe_dump(payload, handle, allow_unicode=True, sort_keys=False)
             acquired_paths.append(lock_path)
             acquired.append(display_path(lock_path))
-    except WorkflowError:
-        raise
     except Exception:
+        # 本次新建的锁必须随失败一起回收。撞活锁走的是 WorkflowError (RuntimeError 子类),
+        # 原先那条 `except WorkflowError: raise` 直接跳过回滚 ⇒ 无主锁留在盘上 (BET-Y2Q4-T10-386)。
+        # 回滚集合只收本次新建的锁 (acquired_paths), 不含续期分支 —— 续期的是本 run 早已
+        # 持有的锁, 释放它会反向拆掉已隔离好的路径。
         for path in acquired_paths:
             path.unlink(missing_ok=True)
         raise
