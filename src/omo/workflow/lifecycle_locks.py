@@ -33,6 +33,7 @@ def is_holder_run_active(registry: dict[str, Any], candidate_run_id: str) -> boo
         return False
     try:
         from .core import run_state_dir
+
         run_dir = run_state_dir(registry)
         direct = run_dir / f"{candidate_run_id}.yaml"
         if direct.exists():

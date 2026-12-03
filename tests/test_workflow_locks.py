@@ -1284,4 +1284,3 @@ def test_closeout_run_succeeds_even_if_lock_deleted_graceful(registry: dict, mon
     report = closeout_run(registry, "run-graceful-co", "ok", [], [], False, False, False, False)
     assert report["ok"] is True
     assert report["run"]["status"] == "ok"
-
