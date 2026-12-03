@@ -1199,14 +1199,22 @@ def start_run(
         record.update(delivery_identity)
     if dry_run:
         return record
-    record["locks"] = acquire_locks(registry, plan["lock_scopes"], run_id, context["actor"], force_lock)
     run_dir = run_state_dir(registry)
     run_dir.mkdir(parents=True, exist_ok=True)
     run_path = run_dir / f"{run_id}.yaml"
-    run_path.write_text(
-        yaml.safe_dump(record, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )  # audit-exempt: non-atomic-write — run state single-writer under run_update_lock
     record["path"] = display_path(run_path)
+    # 记录先于锁落盘 —— 生产者侧的不变量: 「锁存在 ⇒ 持有者可见」。
+    # 反序 (先锁后记录) 会留出一个「锁活着、读侧看不到持有者」的窗口, 孤儿清扫器
+    # (bin/gac/fix-orphan-locks.py) 会把那把活锁当孤儿归档 (BET-Y2Q4-T10-386 / T10-388)。
+    write_yaml_atomic(run_path, record)
+    try:
+        record["locks"] = acquire_locks(registry, plan["lock_scopes"], run_id, context["actor"], force_lock)
+    except BaseException:
+        # 加锁失败 ⇒ 撤掉刚落盘的记录。否则留下一条 active 却无锁的幽灵 run:
+        # 它挡住同 scope 的后续 run, 却不持有任何锁, 也永远不会被 release。
+        run_path.unlink(missing_ok=True)
+        raise
+    write_run(run_path, record)
     start_event: dict[str, Any] = {
         "event": "agent_workflow_start",
         "run_id": run_id,
@@ -1364,9 +1372,7 @@ def read_run(registry: dict[str, Any], run_id: str) -> tuple[Path, dict[str, Any
 
 def write_run(path: Path, payload: dict[str, Any]) -> None:
     payload["updated_at"] = utc_now()
-    path.write_text(
-        yaml.safe_dump(payload, allow_unicode=True, sort_keys=False), encoding="utf-8"
-    )  # audit-exempt: non-atomic-write — under run_update_lock
+    write_yaml_atomic(path, payload)
 
 
 def claim_run(
