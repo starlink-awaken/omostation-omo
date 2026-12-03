@@ -309,6 +309,35 @@ def test_acquire_partial_failure_keeps_same_run_existing_lock(registry: dict) ->
     assert kept["created_at"] == created
 
 
+def test_acquire_releases_new_locks_when_later_scope_conflicts(registry: dict) -> None:
+    """一次失败的 acquire 不得把本次新建的锁留在盘上 (BET-Y2Q4-T10-386).
+
+    「后一个 scope 撞上活锁」走的是 `WorkflowError` —— 回滚分支原先只挂在
+    `except Exception` 上, `except WorkflowError: raise` 直接跳过它 ⇒ 先前 scope
+    已建的锁留在盘上, 而失败的 start 压根没写出 run 记录 ⇒ 这把锁没有任何持有者,
+    却能挡住后续同 scope 的 run 直到 TTL (默认 24h) 或心跳被判成僵尸。
+    """
+    ldir = _lock_dir(registry)
+    now = datetime.now(UTC).isoformat()
+    _make_lock(
+        ldir,
+        "path_theirs.py.lock.yaml",
+        {
+            "run_id": "run-2",
+            "actor": "agent-b",
+            "scope": "path:theirs.py",
+            "created_at": now,
+            "last_heartbeat": now,
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        },
+    )
+    with pytest.raises(WorkflowError, match="lock HELD.*live"):
+        acquire_locks(registry, ["path:mine.py", "path:theirs.py"], "run-1", "agent-a", False)
+
+    assert not (ldir / "path_mine.py.lock.yaml").exists()  # 本次新建的锁随失败回收
+    assert (ldir / "path_theirs.py.lock.yaml").exists()  # 对方的锁不受影响
+
+
 def test_heartbeat_updates_timestamp(registry: dict) -> None:
     acquire_locks(registry, ["path:foo.py"], "run-1", "agent-a", False)
     lock_file = _lock_dir(registry) / "path_foo.py.lock.yaml"
@@ -1255,4 +1284,3 @@ def test_closeout_run_succeeds_even_if_lock_deleted_graceful(registry: dict, mon
     report = closeout_run(registry, "run-graceful-co", "ok", [], [], False, False, False, False)
     assert report["ok"] is True
     assert report["run"]["status"] == "ok"
-
