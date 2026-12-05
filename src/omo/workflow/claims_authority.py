@@ -1944,9 +1944,7 @@ class _AuthorityStore:
             "activation_state": activation_state,
             "claim_members": claim_members,
             "pending_mutations": pending,
-            "operator_required_mutations": [
-                item["mutation_id"] for item in pending if item["operator_required"]
-            ],
+            "operator_required_mutations": [item["mutation_id"] for item in pending if item["operator_required"]],
         }
 
     def authority_status(self, *, now: datetime | None = None) -> dict[str, Any]:
@@ -3543,10 +3541,7 @@ def query_run_recovery_state(request: Mapping[str, Any]) -> dict[str, Any]:
         {"schema", "authority_id", "run_id"},
         detail="query_run_recovery_state",
     )
-    if (
-        request.get("schema") != "claims-recovery-query/v1"
-        or request.get("authority_id") != _PRODUCTION_AUTHORITY_ID
-    ):
+    if request.get("schema") != "claims-recovery-query/v1" or request.get("authority_id") != _PRODUCTION_AUTHORITY_ID:
         raise AuthorityError("REQUEST_SCHEMA_INVALID", "query_run_recovery_state")
     run_id = str(request.get("run_id") or "")
     if not _IDENTIFIER_RE.fullmatch(run_id):

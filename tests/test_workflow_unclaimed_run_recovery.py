@@ -312,7 +312,9 @@ def _authority_read_override(monkeypatch, *, members=None, pending=None):
             "activation_state": "shadow-active",
             "claim_members": members or [],
             "pending_mutations": pending or [],
-            "operator_required_mutations": [item["mutation_id"] for item in (pending or []) if item.get("operator_required")],
+            "operator_required_mutations": [
+                item["mutation_id"] for item in (pending or []) if item.get("operator_required")
+            ],
         }
 
     monkeypatch.setattr(lifecycle, "_recovery_authority_read", fake_read)
@@ -322,7 +324,9 @@ DANGEROUS_CASES = {
     "not_active": dict(seed_kwargs={"status": "closed"}, expect="RECOVERY_RUN_NOT_ACTIVE"),
     "actor_same": dict(seed_kwargs={"run_actor": IDENTITY_ACTOR}, expect="RECOVERY_ACTOR_MATCHES_IDENTITY"),
     "run_has_claims": dict(
-        seed_kwargs={"claims": [{"paths": ["x"], "surfaces": [], "locks": [], "affected_graph": {"receipt_hash": "3" * 64}}]},
+        seed_kwargs={
+            "claims": [{"paths": ["x"], "surfaces": [], "locks": [], "affected_graph": {"receipt_hash": "3" * 64}}]
+        },
         expect="RECOVERY_RUN_HAS_CLAIMS",
     ),
     "authority_claim_member": dict(
@@ -330,15 +334,21 @@ DANGEROUS_CASES = {
         expect="RECOVERY_AUTHORITY_CLAIM_MEMBERS",
     ),
     "authority_reserved_mutation": dict(
-        authority=dict(pending=[{"mutation_id": "m1", "operation": "close", "state": "reserved", "operator_required": False}]),
+        authority=dict(
+            pending=[{"mutation_id": "m1", "operation": "close", "state": "reserved", "operator_required": False}]
+        ),
         expect="RECOVERY_AUTHORITY_PENDING_MUTATION",
     ),
     "authority_unknown_mutation": dict(
-        authority=dict(pending=[{"mutation_id": "m2", "operation": "claim", "state": "unknown", "operator_required": False}]),
+        authority=dict(
+            pending=[{"mutation_id": "m2", "operation": "claim", "state": "unknown", "operator_required": False}]
+        ),
         expect="RECOVERY_AUTHORITY_PENDING_MUTATION",
     ),
     "authority_operator_required_mutation": dict(
-        authority=dict(pending=[{"mutation_id": "m3", "operation": "close", "state": "settled", "operator_required": True}]),
+        authority=dict(
+            pending=[{"mutation_id": "m3", "operation": "close", "state": "settled", "operator_required": True}]
+        ),
         expect="RECOVERY_AUTHORITY_PENDING_MUTATION",
     ),
 }
@@ -387,7 +397,9 @@ def test_third_party_and_mixed_lock_ownership_fail_closed(tmp_path, monkeypatch,
     # Mixed ownership: a second lock listed for the run belongs to another run.
     registry2, _run2, _lock2 = _seed_misbound_run(tmp_path, monkeypatch)
     foreign = tmp_path / "locks/foreign.lock.yaml"
-    foreign.write_text(yaml.safe_dump({"run_id": "run-foreign", "actor": "agent-c", "scope": "path:foreign"}), encoding="utf-8")
+    foreign.write_text(
+        yaml.safe_dump({"run_id": "run-foreign", "actor": "agent-c", "scope": "path:foreign"}), encoding="utf-8"
+    )
     run_path2 = tmp_path / f"runs/{RUN_ID}.yaml"
     payload2 = yaml.safe_load(run_path2.read_text(encoding="utf-8"))
     payload2["locks"].append(str(foreign))
@@ -541,7 +553,12 @@ def test_module_recovery_query_requires_canonical_request(monkeypatch, tmp_path)
     }
     with pytest.raises(AuthorityError, match="REQUEST_SCHEMA_INVALID"):
         claims_authority.query_run_recovery_state(
-            {"schema": "claims-recovery-query/v1", "authority_id": "omo-claims-authority-r0", "run_id": RUN_ID, "extra": 1}
+            {
+                "schema": "claims-recovery-query/v1",
+                "authority_id": "omo-claims-authority-r0",
+                "run_id": RUN_ID,
+                "extra": 1,
+            }
         )
     with pytest.raises(AuthorityError, match="IDENTITY_MISMATCH"):
         claims_authority.query_run_recovery_state(
@@ -587,12 +604,19 @@ def _write_registry_yaml(tmp_path: Path) -> Path:
     return registry_path
 
 
+def _outer_runner_script() -> Path:
+    return Path(__file__).resolve().parents[3] / "bin/agent-workflow.py"
+
+
 def _run_cli(capsys, argv: list[str]) -> int:
     import importlib.util
     import sys as _sys
 
-    ws_root = Path(__file__).resolve().parents[3]
-    script = ws_root / "bin/agent-workflow.py"
+    script = _outer_runner_script()
+    if not script.is_file():
+        import pytest
+
+        pytest.skip("outer-repo bin/agent-workflow.py 不在独立 omo 检出内；CLI 接线在托管克隆面验证")
     spec = importlib.util.spec_from_file_location("agent_workflow_cli_under_test", script)
     module = importlib.util.module_from_spec(spec)
     _sys.modules[spec.name] = module
