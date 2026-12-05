@@ -854,6 +854,317 @@ def admit_agent_workflow_start(*args: Any, **kwargs: Any) -> dict[str, Any]:
     return _admit(*args, **kwargs)
 
 
+# ---------------------------------------------------------------------------
+# Unclaimed-run recovery broker (BET-Y2Q4-T10-394, architecture B).
+#
+# Two-phase, fail-closed recovery for active runs whose historical `actor`
+# no longer matches the clone identity and that hold no claims. Phase 1
+# (`preflight_recovery`) is strictly read-only and produces a
+# `preflight_digest` over every binding field; phase 2
+# (`recover_unclaimed_run`) executes only when the live state still hashes
+# to the approved digest, inside the same run-update + authority broker
+# transaction boundary used by close.
+# ---------------------------------------------------------------------------
+
+_RECOVERY_PREFLIGHT_SCHEMA = "unclaimed-run-recovery-preflight/v1"
+_RECOVERY_AUTHORITY_ID = "omo-claims-authority-r0"
+_RECOVERY_SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _recovery_authority_read(run_id: str) -> dict[str, Any]:
+    """Read-only authority projection for `run_id`; fail-closed on any gap."""
+    from . import claims_authority
+
+    try:
+        witness = _authority_witness_state()
+    except WorkflowError as exc:
+        raise WorkflowError(f"RECOVERY_AUTHORITY_READ_UNAVAILABLE: {exc}") from exc
+    if witness["activation_state"] == "unactivated" and not _authority_fixed_paths()["store"].exists():
+        return {
+            "schema": "claims-recovery-read/v1",
+            "authority_id": _RECOVERY_AUTHORITY_ID,
+            "run_id": run_id,
+            "available": True,
+            "activation_state": "unactivated",
+            "claim_members": [],
+            "pending_mutations": [],
+            "operator_required_mutations": [],
+        }
+    request = {
+        "schema": "claims-recovery-query/v1",
+        "authority_id": _RECOVERY_AUTHORITY_ID,
+        "run_id": run_id,
+    }
+    try:
+        read = claims_authority.query_run_recovery_state(request)
+    except claims_authority.AuthorityError as exc:
+        raise WorkflowError(f"RECOVERY_AUTHORITY_READ_UNAVAILABLE: {exc.code}") from exc
+    for field in ("claim_members", "pending_mutations", "operator_required_mutations"):
+        if not isinstance(read.get(field), list):
+            raise WorkflowError("RECOVERY_AUTHORITY_READ_UNAVAILABLE")
+    if not read.get("available") or not isinstance(read.get("activation_state"), str):
+        raise WorkflowError("RECOVERY_AUTHORITY_READ_UNAVAILABLE")
+    return read
+
+
+def _recovery_lock_ownership(
+    registry: dict[str, Any],
+    run_id: str,
+    snapshot: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Full ownership inventory of every lock the target run may release."""
+    workspace = registry_workspace_root(registry)
+    lock_dir = lock_state_dir(registry)
+    candidates: set[str] = set()
+    for record in snapshot["lock_records"]:
+        candidates.add(str(record["path"]))
+    for lock_path in lock_dir.glob("*.lock.yaml"):
+        try:
+            parsed = yaml.safe_load(lock_path.read_text(encoding="utf-8")) or {}
+        except (OSError, UnicodeError, yaml.YAMLError):
+            # Unreadable third-party locks are not release candidates; the
+            # per-candidate loop below fails closed for anything this run
+            # references or owns.
+            continue
+        if isinstance(parsed, dict) and parsed.get("run_id") == run_id:
+            candidates.add(display_path(lock_path))
+    inventory: list[dict[str, Any]] = []
+    for raw in sorted(candidates):
+        try:
+            resolved = _authority_resolve_lock_path(registry, raw)
+        except WorkflowError as exc:
+            raise WorkflowError(f"RECOVERY_LOCK_OWNERSHIP: {exc}") from exc
+        owner_run_id: str | None = None
+        exists = resolved.is_file()
+        if exists:
+            try:
+                parsed = yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}
+            except (OSError, UnicodeError, yaml.YAMLError) as exc:
+                raise WorkflowError(f"RECOVERY_LOCK_UNREADABLE: {raw}") from exc
+            if not isinstance(parsed, dict):
+                raise WorkflowError(f"RECOVERY_LOCK_UNREADABLE: {raw}")
+            owner_run_id = str(parsed.get("run_id") or "") or None
+        inventory.append(
+            {
+                "path": display_path(resolved),
+                "exists": exists,
+                "owner_run_id": owner_run_id,
+                "owned_by_target": owner_run_id == run_id,
+                "content_digest": _authority_file_digest(resolved) if exists else None,
+            }
+        )
+    return inventory
+
+
+def _recovery_preflight_binding(
+    registry: dict[str, Any],
+    run_id: str,
+) -> dict[str, Any]:
+    """Gather every recovery binding field; returns (binding, reason or None).
+
+    Read-only. `reason is None` means every read succeeded and every
+    eligibility gate passed; otherwise `reason` is the fail-closed code and
+    the binding still carries whatever readable state produced it.
+    """
+    reason: str | None = None
+    try:
+        run_path, payload = read_run(registry, run_id)
+        snapshot = _authority_snapshot(registry, run_id)
+        envelope = _authority_envelope_identity(registry, snapshot)
+    except (WorkflowError, OSError, KeyError, yaml.YAMLError) as exc:
+        return {"schema": _RECOVERY_PREFLIGHT_SCHEMA, "run_id": run_id}, f"RECOVERY_STATE_INCONSISTENT: {exc}"
+
+    run_actor = str(payload.get("actor") or "")
+    identity_actor = str(envelope.get("actor_id") or "")
+    try:
+        authority_read = _recovery_authority_read(run_id)
+    except WorkflowError as exc:
+        authority_read = {
+            "available": False,
+            "activation_state": None,
+            "claim_members": [],
+            "pending_mutations": [],
+            "operator_required_mutations": [],
+            "read_error": str(exc),
+        }
+    if not authority_read.get("available"):
+        reason = "RECOVERY_AUTHORITY_READ_UNAVAILABLE"
+    if reason is None and payload.get("status") != "active":
+        reason = "RECOVERY_RUN_NOT_ACTIVE"
+    if reason is None and run_actor == identity_actor:
+        reason = "RECOVERY_ACTOR_MATCHES_IDENTITY"
+    claims = payload.get("claims")
+    claims_count = len(claims) if isinstance(claims, list) else -1
+    if reason is None and claims_count != 0:
+        reason = "RECOVERY_RUN_HAS_CLAIMS"
+    if reason is None and authority_read["claim_members"]:
+        reason = "RECOVERY_AUTHORITY_CLAIM_MEMBERS"
+    if reason is None and authority_read["pending_mutations"]:
+        reason = "RECOVERY_AUTHORITY_PENDING_MUTATION"
+    try:
+        locks = _recovery_lock_ownership(registry, run_id, snapshot)
+    except WorkflowError as exc:
+        locks = []
+        if reason is None:
+            reason = str(exc)
+    if reason is None and any(not item["owned_by_target"] for item in locks):
+        reason = "RECOVERY_LOCK_OWNERSHIP"
+    if reason is None and not locks:
+        reason = "RECOVERY_LOCK_INVENTORY_EMPTY"
+
+    binding: dict[str, Any] = {
+        "schema": _RECOVERY_PREFLIGHT_SCHEMA,
+        "run_id": run_id,
+        "run_digest": snapshot["run_digest"],
+        "run_status": payload.get("status"),
+        "run_actor": run_actor,
+        "identity_actor_id": identity_actor,
+        "identity_delivery_attempt_id": envelope.get("delivery_attempt_id"),
+        "clone_root_digest": envelope.get("clone_root_digest"),
+        "clone_identity_digest": envelope.get("clone_identity_digest"),
+        "head_oid": envelope.get("head_oid"),
+        "bet_id": payload.get("bet_id"),
+        "spec_ref": (payload.get("spec_binding") or {}).get("spec_ref")
+        if isinstance(payload.get("spec_binding"), Mapping)
+        else None,
+        "spec_digest": (payload.get("spec_binding") or {}).get("content_digest")
+        if isinstance(payload.get("spec_binding"), Mapping)
+        else None,
+        "work_packet_digest": payload.get("work_packet_hash"),
+        "run_claims_count": claims_count,
+        "authority_activation_state": authority_read["activation_state"],
+        "authority_claim_members": authority_read["claim_members"],
+        "authority_pending_mutations": authority_read["pending_mutations"],
+        "authority_operator_required_mutations": authority_read["operator_required_mutations"],
+        "locks": locks,
+        "lock_set_digest": snapshot["lock_set_digest"],
+        "run_path": display_path(run_path),
+    }
+    binding["preflight_digest"] = _authority_digest(binding)
+    return binding, reason
+
+
+def preflight_recovery(registry: dict[str, Any], run_id: str) -> dict[str, Any]:
+    """Read-only preflight for unclaimed-run recovery; never writes state."""
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(run_id or "")):
+        raise WorkflowError(f"invalid run id: {run_id!r}")
+    binding, reason = _recovery_preflight_binding(registry, run_id)
+    result = {
+        "schema": _RECOVERY_PREFLIGHT_SCHEMA,
+        "run_id": run_id,
+        "eligible": reason is None,
+        "reason_code": reason,
+        "preflight_digest": binding["preflight_digest"],
+        "binding": {key: value for key, value in binding.items() if key != "preflight_digest"},
+    }
+    return result
+
+
+def recover_unclaimed_run(
+    registry: dict[str, Any],
+    run_id: str,
+    *,
+    preflight_digest: str,
+    confirm_by_principal: str,
+) -> dict[str, Any]:
+    """One-shot, digest-bound, operator-confirmed recovery to `blocked`.
+
+    Fail-closed: any claim, pending mutation, third-party lock, state drift,
+    or missing/wrong confirmation refuses with no partial write. Between
+    authority begin and settle the existing operator-required/unknown
+    semantics apply; never retried, never raw-repaired.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", str(run_id or "")):
+        raise WorkflowError(f"invalid run id: {run_id!r}")
+    if not isinstance(confirm_by_principal, str) or not confirm_by_principal.strip():
+        raise WorkflowError("RECOVERY_CONFIRMATION_INVALID: --confirm-by-principal decision id required")
+    if not isinstance(preflight_digest, str) or not _RECOVERY_SHA256_RE.fullmatch(preflight_digest):
+        raise WorkflowError("RECOVERY_PREFLIGHT_DRIFT: malformed --preflight-digest")
+    with run_update_lock(registry, run_id):
+        # Cheap digest gate before any authority traffic.
+        binding, reason = _recovery_preflight_binding(registry, run_id)
+        if reason is not None:
+            raise WorkflowError(f"RECOVERY_INELIGIBLE: {reason}")
+        if binding["preflight_digest"] != preflight_digest:
+            raise WorkflowError("RECOVERY_PREFLIGHT_DRIFT: live state no longer matches approved preflight")
+        with _authority_mutation_locked(registry, run_id, "close"):
+            return _recover_unclaimed_run_locked(
+                registry,
+                run_id,
+                preflight_digest=preflight_digest,
+                confirm_by_principal=confirm_by_principal.strip(),
+            )
+
+
+def _recover_unclaimed_run_locked(
+    registry: dict[str, Any],
+    run_id: str,
+    *,
+    preflight_digest: str,
+    confirm_by_principal: str,
+) -> dict[str, Any]:
+    """Re-read everything inside the broker transaction, then mutate once."""
+    path, payload = read_run(registry, run_id)
+    binding, reason = _recovery_preflight_binding(registry, run_id)
+    if reason is not None:
+        raise WorkflowError(f"RECOVERY_INELIGIBLE: {reason}")
+    if binding["preflight_digest"] != preflight_digest:
+        raise WorkflowError("RECOVERY_PREFLIGHT_DRIFT: state changed between approval and execution")
+
+    lock_set_digest_before = binding["lock_set_digest"]
+    run_digest_before = binding["run_digest"]
+    original_actor = binding["run_actor"]
+    identity_actor = binding["identity_actor_id"]
+    released_locks = release_locks(registry, run_id)
+    payload["locks"] = []
+    payload["status"] = "blocked"
+    payload["recovery"] = {
+        "schema": "unclaimed-run-recovery/v1",
+        "confirmed_by_principal": confirm_by_principal,
+        "preflight_digest": preflight_digest,
+        "original_actor": original_actor,
+        "identity_actor": identity_actor,
+        "run_digest_before": run_digest_before,
+        "lock_set_digest_before": lock_set_digest_before,
+        "released_locks": released_locks,
+        "reason": "unclaimed misbound run recovery (actor mismatch, no claims)",
+    }
+    write_run(path, payload)
+    run_digest_after = _authority_file_digest(path)
+    after = _authority_snapshot(registry, run_id)
+    append_ledger_event(
+        registry,
+        {
+            "event": "agent_workflow_unclaimed_run_recovery",
+            "run_id": run_id,
+            "status": "blocked",
+            "preflight_digest": preflight_digest,
+            "confirmed_by_principal": confirm_by_principal,
+            "original_actor": original_actor,
+            "identity_actor": identity_actor,
+            "run_digest_before": run_digest_before,
+            "run_digest_after": run_digest_after,
+            "lock_set_digest_before": lock_set_digest_before,
+            "lock_set_digest_after": after["lock_set_digest"],
+            "released_locks": released_locks,
+            "effective_claim_authority": "v1",
+            "instruction_capable": False,
+        },
+    )
+    return {
+        "run_id": run_id,
+        "status": "blocked",
+        "preflight_digest": preflight_digest,
+        "original_actor": original_actor,
+        "identity_actor": identity_actor,
+        "released_locks": released_locks,
+        "run_digest_before": run_digest_before,
+        "run_digest_after": run_digest_after,
+        "lock_set_digest_before": lock_set_digest_before,
+        "lock_set_digest_after": after["lock_set_digest"],
+    }
+
+
 def close_agent_workflow_run(*args: Any, **kwargs: Any) -> bool:
     """Load the exact closeout bridge only when lifecycle closeout needs it."""
     from ..workflow_dispatch import close_agent_workflow_run as _close
