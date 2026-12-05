@@ -223,6 +223,7 @@ def test_red_frozen_child_public_api_is_complete_and_explicit() -> None:
         "mark_legacy_operator_required",
         "resolve_legacy_unknown",
         "authority_status",
+        "query_run_recovery_state",
         "evaluate_graduation",
         "cli_main",
     )
@@ -962,9 +963,16 @@ def _production_observe_fixture(
     run_path.parent.mkdir(parents=True)
     run_path.write_bytes(seeded_run_path.read_bytes())
     integration_root = account_home / "Workspace"
-    spec_path = integration_root / "docs/spec.md"
+    # BET-Y2Q4-T10-394 (architecture A): the accepted spec now lives in the
+    # verified clone's worktree; the shared integration root deliberately
+    # holds a DIFFERENT-content decoy so any fallback read would fail the
+    # digest comparison.
+    spec_path = clone_root / "docs/spec.md"
     spec_path.parent.mkdir(parents=True)
     spec_path.write_text("---\nstatus: accepted\n---\n", encoding="utf-8")
+    decoy_path = integration_root / "docs/spec.md"
+    decoy_path.parent.mkdir(parents=True)
+    decoy_path.write_text("---\nstatus: accepted\nshared-decoy: true\n---\n", encoding="utf-8")
     spec_digest = f"sha256:{hashlib.sha256(spec_path.read_bytes()).hexdigest()}"
     affected_body = {
         "schema": "affected-graph-receipt/v1",
@@ -3586,3 +3594,213 @@ def test_hard_run_digest_unchanged_by_binding_record(tmp_path: Path, monkeypatch
 
     assert run_path.read_bytes() == before_bytes, "记录绑定**不得**改动 run 记录字节"
     assert lifecycle._authority_file_digest(run_path) == before_digest, "run_digest 必须不变"
+
+
+# ---------------------------------------------------------------------------
+# BET-Y2Q4-T10-394 architecture A: repo:// specs resolve from the verified
+# managed clone's canonical_root, never the shared integration root.
+# ---------------------------------------------------------------------------
+
+
+def _ac394_rebind_spec(
+    clone_root: Path,
+    request: dict[str, object] | None = None,
+    *,
+    spec_ref: str,
+    spec_digest: str,
+) -> None:
+    run_path = clone_root / ".omo/_delivery/agent-workflows/runs/run-authority.yaml"
+    run = yaml.safe_load(run_path.read_text(encoding="utf-8"))
+    run["spec_binding"] = {"spec_ref": spec_ref, "content_digest": spec_digest}
+    run_path.write_text(yaml.safe_dump(run, sort_keys=False), encoding="utf-8")
+    if request is not None:
+        registry = {
+            "runner": {
+                "workspace_root": str(clone_root),
+                "run_state_dir": ".omo/_delivery/agent-workflows/runs",
+                "lock_state_dir": ".omo/_delivery/agent-workflows/locks",
+            }
+        }
+        snapshot = lifecycle._authority_snapshot(registry, "run-authority")
+        request["v1_run_digest"] = snapshot["run_digest"]
+        request["v1_lock_set_digest"] = snapshot["lock_set_digest"]
+
+
+def test_ac394_observe_binds_clone_worktree_spec_bytes_not_shared_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths, request, spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    clone_root = paths.account_home / "agents/agent-a/attempts/attempt-a/ws"
+    integration_root = paths.account_home / "Workspace"
+    bound_digest = request["spec_digest"]
+    shared_copy = integration_root / "docs/spec.md"
+
+    verified = claims_authority._verify_production_observe_request(request, paths)
+    assert verified["run_id"] == "run-authority"
+
+    # No-fallback proof: make the shared root hold EXACTLY the bound bytes,
+    # then tamper only the clone worktree. A shared-root read would pass here;
+    # only a clone-local read can fail.
+    shared_copy.write_bytes(spec_path.read_bytes())
+    spec_path.write_text("tampered-in-clone\n", encoding="utf-8")
+    with pytest.raises(AuthorityError) as excinfo:
+        claims_authority._verify_production_observe_request(request, paths)
+    assert excinfo.value.code == "WORK_PACKET_UNBOUND"
+    assert excinfo.value.detail == "spec_digest"
+    del bound_digest
+
+
+def test_ac394_mutation_binds_clone_worktree_spec_bytes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths, observe_request, _spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    clone_root = paths.account_home / "agents/agent-a/attempts/attempt-a/ws"
+    registry = {
+        "runner": {
+            "workspace_root": str(clone_root),
+            "run_state_dir": ".omo/_delivery/agent-workflows/runs",
+            "lock_state_dir": ".omo/_delivery/agent-workflows/locks",
+        }
+    }
+    snapshot = lifecycle._authority_snapshot(registry, "run-authority")
+    envelope_identity = lifecycle._authority_envelope_identity(registry, snapshot)
+    identity_fields = {key: envelope_identity[key] for key in claims_authority._ENVELOPE_IDENTITY_FIELDS}
+    request = {
+        "schema": "claim-mutation-envelope/v2",
+        **identity_fields,
+        "request_id": str(uuid4()),
+        "authority_id": "omo-claims-authority-r0",
+        "operation": "close",
+        "run_digest": snapshot["run_digest"],
+        "lock_set_digest": snapshot["lock_set_digest"],
+        "members": [],
+    }
+    verified = claims_authority._verify_production_mutation_request(request, paths, phase="before")
+    assert verified["run_digest"] == snapshot["run_digest"]
+
+    spec_path = clone_root / "docs/spec.md"
+    spec_path.write_text("mutated-spec\n", encoding="utf-8")
+    with pytest.raises(AuthorityError) as excinfo:
+        claims_authority._verify_production_mutation_request(request, paths, phase="before")
+    assert excinfo.value.code == "WORK_PACKET_UNBOUND"
+    assert excinfo.value.detail == "spec_digest"
+
+
+def test_ac394_missing_clone_spec_is_spec_unreadable_not_no_spec(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths, request, spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    spec_path.unlink()
+    with pytest.raises(AuthorityError) as excinfo:
+        claims_authority._verify_production_observe_request(request, paths)
+    assert excinfo.value.code == "WORK_PACKET_UNBOUND"
+    assert excinfo.value.detail == "spec_unreadable"
+
+    clone_root = paths.account_home / "agents/agent-a/attempts/attempt-a/ws"
+    registry = {
+        "runner": {
+            "workspace_root": str(clone_root),
+            "run_state_dir": ".omo/_delivery/agent-workflows/runs",
+            "lock_state_dir": ".omo/_delivery/agent-workflows/locks",
+        }
+    }
+    snapshot = lifecycle._authority_snapshot(registry, "run-authority")
+    envelope_identity = lifecycle._authority_envelope_identity(registry, snapshot)
+    identity_fields = {key: envelope_identity[key] for key in claims_authority._ENVELOPE_IDENTITY_FIELDS}
+    mutation_request = {
+        "schema": "claim-mutation-envelope/v2",
+        **identity_fields,
+        "request_id": str(uuid4()),
+        "authority_id": "omo-claims-authority-r0",
+        "operation": "close",
+        "run_digest": snapshot["run_digest"],
+        "lock_set_digest": snapshot["lock_set_digest"],
+        "members": [],
+    }
+    with pytest.raises(AuthorityError) as excinfo:
+        claims_authority._verify_production_mutation_request(mutation_request, paths, phase="before")
+    assert excinfo.value.code == "WORK_PACKET_UNBOUND"
+    assert excinfo.value.detail == "spec_unreadable"
+
+
+def test_ac394_rejects_spec_path_traversal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths, request, _spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    clone_root = paths.account_home / "agents/agent-a/attempts/attempt-a/ws"
+    _ac394_rebind_spec(clone_root, request, spec_ref="repo://../../../outside.md", spec_digest=request["spec_digest"])
+    request["spec_ref"] = "repo://../../../outside.md"
+    with pytest.raises(AuthorityError) as excinfo:
+        claims_authority._verify_production_observe_request(request, paths)
+    assert excinfo.value.code == "WORK_PACKET_UNBOUND"
+    assert excinfo.value.detail == "path"
+
+
+def test_ac394_rejects_spec_symlink_escape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    paths, request, _spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    clone_root = paths.account_home / "agents/agent-a/attempts/attempt-a/ws"
+    outside = tmp_path / "outside-secret.md"
+    outside.write_text("---\nstatus: accepted\n---\n", encoding="utf-8")
+    link = clone_root / "docs/escape.md"
+    link.symlink_to(outside)
+    escape_digest = f"sha256:{hashlib.sha256(outside.read_bytes()).hexdigest()}"
+    _ac394_rebind_spec(clone_root, request, spec_ref="repo://docs/escape.md", spec_digest=escape_digest)
+    request["spec_ref"] = "repo://docs/escape.md"
+    request["spec_digest"] = escape_digest
+    with pytest.raises(AuthorityError) as excinfo:
+        claims_authority._verify_production_observe_request(request, paths)
+    assert excinfo.value.code == "WORK_PACKET_UNBOUND"
+    assert excinfo.value.detail == "path"
+
+
+def test_ac394_rejects_wrong_clone_identity_and_attempt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paths, request, _spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    for field in ("actor_id", "delivery_attempt_id"):
+        broken = dict(request)
+        broken[field] = "other" if field == "actor_id" else "attempt-other"
+        with pytest.raises(AuthorityError) as excinfo:
+            claims_authority._verify_production_observe_request(broken, paths)
+        assert excinfo.value.code == "IDENTITY_MISMATCH"
+
+
+def _git(*args: str, cwd: Path) -> bool:
+    completed = subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    return completed.returncode == 0
+
+
+@pytest.mark.parametrize("git_state", ["untracked", "staged", "unstaged_modified"])
+def test_ac394_spec_digest_binds_worktree_bytes_across_git_states(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    git_state: str,
+) -> None:
+    paths, request, spec_path = _production_observe_fixture(tmp_path, monkeypatch)
+    if git_state in {"staged", "unstaged_modified"}:
+        import shutil
+
+        if shutil.which("git") is None:
+            pytest.skip("git unavailable")
+        clone_root = paths.account_home / "agents/agent-a/attempts/attempt-a/ws"
+        assert _git("init", cwd=clone_root)
+        assert _git("add", "docs/spec.md", cwd=clone_root)
+    if git_state == "unstaged_modified":
+        spec_path.write_text("---\nstatus: accepted\nworktree-edit: true\n---\n", encoding="utf-8")
+        new_digest = f"sha256:{hashlib.sha256(spec_path.read_bytes()).hexdigest()}"
+        _ac394_rebind_spec(clone_root, request, spec_ref=request["spec_ref"], spec_digest=new_digest)
+        request = dict(request)
+        request["spec_digest"] = new_digest
+    # The binding always hashes the raw worktree bytes; index state never
+    # changes which bytes are verified.
+    verified = claims_authority._verify_production_observe_request(request, paths)
+    assert verified["run_id"] == "run-authority"

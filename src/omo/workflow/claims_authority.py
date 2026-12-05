@@ -77,6 +77,7 @@ __all__ = (
     "mark_legacy_operator_required",
     "resolve_legacy_unknown",
     "authority_status",
+    "query_run_recovery_state",
     "evaluate_graduation",
     "cli_main",
 )
@@ -827,8 +828,12 @@ def _verify_production_observe_request(
     spec_ref = str(request["spec_ref"])
     if not spec_ref.startswith("repo://"):
         raise AuthorityError("WORK_PACKET_UNBOUND", "spec_ref")
+    # BET-Y2Q4-T10-394 (architecture A): repo:// specs resolve against the
+    # verified managed clone's canonical_root, never the shared integration
+    # root; the digest binds the raw worktree bytes (staged/unstaged/untracked
+    # alike) and a missing file is spec_unreadable, never "no spec".
     spec_path = _safe_repo_relative(
-        paths.integration_root,
+        clone_root,
         spec_ref.removeprefix("repo://"),
         code="WORK_PACKET_UNBOUND",
     )
@@ -969,8 +974,10 @@ def _verify_production_mutation_request(
     spec_ref = str(request.get("spec_ref") or "")
     if not spec_ref.startswith("repo://"):
         raise AuthorityError("WORK_PACKET_UNBOUND", "spec_ref")
+    # BET-Y2Q4-T10-394 (architecture A): same clone-local resolution root as
+    # the observe path; no shared integration-root fallback.
     spec_path = _safe_repo_relative(
-        paths.integration_root,
+        clone_root,
         spec_ref.removeprefix("repo://"),
         code="WORK_PACKET_UNBOUND",
     )
@@ -1897,6 +1904,50 @@ class _AuthorityStore:
                 except (AuthorityError, KeyError, OSError):
                     continue
         self.backup_now(timestamp=_utc_now())
+
+    def query_run_recovery_state(self, run_id: str) -> dict[str, Any]:
+        """Read-only recovery projection for one run; never writes receipts.
+
+        BET-Y2Q4-T10-394 (architecture B): preflight-recovery must learn,
+        fail-closed, whether the authority holds claim members or an
+        unresolved/operator-required mutation batch for the target run.
+        """
+        activation_state, _, _ = self._activation_meta()
+        try:
+            claim_rows = self._connection.execute(
+                "SELECT claim_id, state FROM claims WHERE run_id=? ORDER BY claim_id",
+                (run_id,),
+            ).fetchall()
+            batch_rows = self._connection.execute(
+                "SELECT mutation_id, operation, state, operator_required FROM claim_mutation_batches"
+                " WHERE run_id=? AND (state IN ('reserved','unknown') OR operator_required=1)"
+                " ORDER BY mutation_id",
+                (run_id,),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise AuthorityError("AUTHORITY_STORE_CORRUPT", "recovery_query") from exc
+        claim_members = [{"claim_id": str(row["claim_id"]), "state": str(row["state"])} for row in claim_rows]
+        pending = [
+            {
+                "mutation_id": str(row["mutation_id"]),
+                "operation": str(row["operation"]),
+                "state": str(row["state"]),
+                "operator_required": bool(row["operator_required"]),
+            }
+            for row in batch_rows
+        ]
+        return {
+            "schema": "claims-recovery-read/v1",
+            "authority_id": self.authority_id,
+            "run_id": run_id,
+            "available": True,
+            "activation_state": activation_state,
+            "claim_members": claim_members,
+            "pending_mutations": pending,
+            "operator_required_mutations": [
+                item["mutation_id"] for item in pending if item["operator_required"]
+            ],
+        }
 
     def authority_status(self, *, now: datetime | None = None) -> dict[str, Any]:
         observed_now = now or datetime.now(UTC)
@@ -3478,6 +3529,45 @@ def mark_legacy_operator_required(request: Mapping[str, Any]) -> dict[str, Any]:
 
 def resolve_legacy_unknown(request: Mapping[str, Any]) -> dict[str, Any]:
     return _invoke_production("resolve_legacy_unknown", request)
+
+
+def query_run_recovery_state(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Read-only authority projection for unclaimed-run recovery (BET-Y2Q4-T10-394).
+
+    Never writes receipts or mutates state. A missing store is a deterministic
+    zero read (authority unactivated); an existing store that cannot answer is
+    a typed error so preflight stays fail-closed.
+    """
+    _reject_unknown_fields(
+        request,
+        {"schema", "authority_id", "run_id"},
+        detail="query_run_recovery_state",
+    )
+    if (
+        request.get("schema") != "claims-recovery-query/v1"
+        or request.get("authority_id") != _PRODUCTION_AUTHORITY_ID
+    ):
+        raise AuthorityError("REQUEST_SCHEMA_INVALID", "query_run_recovery_state")
+    run_id = str(request.get("run_id") or "")
+    if not _IDENTIFIER_RE.fullmatch(run_id):
+        raise AuthorityError("IDENTITY_MISMATCH", "run_id")
+    paths = resolve_authority_paths()
+    if not paths.store.exists():
+        return {
+            "schema": "claims-recovery-read/v1",
+            "authority_id": _PRODUCTION_AUTHORITY_ID,
+            "run_id": run_id,
+            "available": True,
+            "activation_state": "unactivated",
+            "claim_members": [],
+            "pending_mutations": [],
+            "operator_required_mutations": [],
+        }
+    store = _AuthorityStore._connect_existing(paths, _PRODUCTION_AUTHORITY_ID)
+    try:
+        return store.query_run_recovery_state(run_id)
+    finally:
+        store._connection.close()
 
 
 def authority_status() -> dict[str, Any]:
