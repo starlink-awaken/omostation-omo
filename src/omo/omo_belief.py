@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .omo_io import write_yaml_atomic
-from .omo_paths import WORKSPACE_ROOT
+from .omo_paths import state_root
 from .omo_shared import load_yaml_value
 
 
@@ -204,7 +204,10 @@ class MOSBeliefManager:
         *,
         registry_file: Path | None = None,
     ):
-        self.root = root or WORKSPACE_ROOT
+        # belief 是运行态面 —— 写侧根跟随 state_root() (ADR-0456): 未声明 profile 时
+        # state_root() 与 WORKSPACE_ROOT 逐字节相同, 现役调用方落点不变; 声明 profile 后
+        # 落 state 根, 不再写进检出 (读侧根)。
+        self.root = root or state_root()
         # 运行时计数投影写入 runtime truth，避免污染版本化的 SSOT registry。
         # 调用方仍可显式传入 registry_file 覆盖（测试/兼容场景）。
         self.registry_file = registry_file or (self.root / "runtime" / "omo" / "_truth" / "registry" / "memory-os.yaml")

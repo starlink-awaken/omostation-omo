@@ -249,3 +249,16 @@ def test_audit_log_records_new_table_actions(tmp_path: Path):
     assert "RECORD_WORLD_SNAPSHOT" in log_text
     assert "RECORD_CAPABILITY_CALIBRATION" in log_text
     assert "RECORD_DECISION_OUTCOME" in log_text
+
+
+def test_default_root_follows_state_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """belief 是运行态面: 默认根跟随 state_root() (ADR-0456), 不再写进检出 (读侧根)。"""
+    from omo.omo_belief import MOSBeliefManager
+
+    declared = tmp_path / "state-root"
+    monkeypatch.setenv("OMOSTATION_STATE_ROOT", str(declared))
+    mgr = MOSBeliefManager()
+    expected = declared.absolute()
+    assert mgr.root == expected
+    assert mgr.state_dir == expected / ".omo" / "state" / "agent-beliefs"
+    assert mgr.registry_file == expected / "runtime" / "omo" / "_truth" / "registry" / "memory-os.yaml"
