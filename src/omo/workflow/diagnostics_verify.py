@@ -110,8 +110,15 @@ def build_verify_report(
         results.append(result)
     claim_coverage = claim_coverage_report(registry, run_id, normalized_files)
     ok = all(result.get("ok", False) for result in results) and bool(claim_coverage["ok"])
+    reason = ""
+    if execute and not results:
+        # 空 checks 时 all() 恒真 —— 「没有检查被执行」与「全部通过」不可区分, 而
+        # closeout 把 verify 的 ok 当门禁 (lifecycle.py)。未覆盖的改动必须显式失败。
+        ok = False
+        reason = "no diff check matched the changed files; 改动未被判据覆盖"
     report = {
         "ok": ok,
+        "reason": reason,
         "run_id": run_id,
         "from_diff": from_diff,
         "include_untracked": include_untracked,
@@ -158,6 +165,8 @@ def print_verify_report(report: dict[str, Any], as_json: bool) -> None:
     mode = "executed" if report["execute"] else "planned"
     print(f"agent-workflow verify: {'ok' if report['ok'] else 'failed'} ({mode})")
     print(f"files={len(report['changed_files'])} checks={report['check_count']}")
+    if report.get("reason"):
+        print(f"reason: {report['reason']}")
     claim_coverage = report.get("claim_coverage")
     if isinstance(claim_coverage, dict):
         for warning in claim_coverage.get("warnings") or []:
