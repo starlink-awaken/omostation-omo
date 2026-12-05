@@ -111,9 +111,12 @@ def build_verify_report(
     claim_coverage = claim_coverage_report(registry, run_id, normalized_files)
     ok = all(result.get("ok", False) for result in results) and bool(claim_coverage["ok"])
     reason = ""
-    if execute and not results:
+    if execute and not results and normalized_files:
         # 空 checks 时 all() 恒真 —— 「没有检查被执行」与「全部通过」不可区分, 而
-        # closeout 把 verify 的 ok 当门禁 (lifecycle.py)。未覆盖的改动必须显式失败。
+        # closeout 把 verify 的 ok 当门禁 (lifecycle.py)。
+        # 只在**有改动文件却无任何 check 匹配**时收紧: 改动列表为空 (无 check 可选, 也
+        # 没有需要覆盖的东西) 不算未覆盖。31 条 diff_check 无一条 always: true, 所以
+        # 「改动不匹配任何 paths」是常见路径, 该缺陷会沉默放过未覆盖改动。
         ok = False
         reason = "no diff check matched the changed files; 改动未被判据覆盖"
     report = {

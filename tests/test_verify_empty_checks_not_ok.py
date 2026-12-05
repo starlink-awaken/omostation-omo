@@ -4,9 +4,14 @@
 `all()` 恒真, 于是「没有任何检查被执行」与「全部通过」同形, 而 closeout 把 verify 的
 ok 当门禁 (lifecycle.py: `closeout blocked: verify failed`)。31 条 diff_check 无一条
 `always: true`, 所以「改动文件不匹配任何 paths」是常见路径, 该缺陷会沉默放过未覆盖改动。
+
+收紧只作用于**有改动却无任何 check 匹配**; 改动列表为空 (无 check 可选, 也没有需要
+覆盖的东西) 不算未覆盖 —— 那是 closeout 的常见形态。
 """
 
 from __future__ import annotations
+
+import pytest
 
 from omo.workflow.diagnostics_verify import build_verify_report
 
@@ -55,3 +60,26 @@ def test_plan_mode_empty_is_not_failure() -> None:
     report = _verify(_registry([]), ["docs/some-note.md"], execute=False)
     assert report["ok"] is True
     assert report["check_count"] == 0
+
+
+def test_no_changed_files_is_not_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """改动列表为空 ⇒ 无 check 可选, 也没有需要覆盖的东西, 不算未覆盖。
+
+    这是 closeout 的常见形态 (未传 --file 时 from_diff 强制为 True, 而 worktree 里
+    没有已跟踪文件的改动)。区别于「有改动却无任何 check 匹配」—— 后者必须失败。
+    """
+    import omo.workflow.diagnostics_verify as dv
+
+    monkeypatch.setattr(dv, "changed_files_from_git", lambda include_untracked: [])
+    report = build_verify_report(
+        _registry([]),
+        run_id=None,
+        files=[],
+        from_diff=True,
+        include_untracked=False,
+        all_checks=False,
+        execute=True,
+    )
+    assert report["ok"] is True
+    assert report["check_count"] == 0
+    assert report["reason"] == ""
