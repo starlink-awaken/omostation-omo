@@ -438,7 +438,6 @@ def test_calibration_summary_merges_capabilities(tmp_path: Path):
 
 def test_feedback_composes_runtime_observation_dependencies(tmp_path: Path, monkeypatch):
     import omo.omo_adjudication as adjudication_module
-    import omo.omo_belief as belief_module
     import omo.omo_paths as paths_module
     from omo import cli
 
@@ -447,7 +446,7 @@ def test_feedback_composes_runtime_observation_dependencies(tmp_path: Path, monk
     runtime_delivery = runtime_root / "_delivery"
     runtime_truth = runtime_root / "_truth"
     primary_outcomes = tmp_path / "primary-outcomes"
-    monkeypatch.setattr(belief_module, "WORKSPACE_ROOT", workspace_root)
+    monkeypatch.setenv("OMOSTATION_STATE_ROOT", str(workspace_root))
     monkeypatch.setattr(paths_module, "RUNTIME_DELIVERY_DIR", runtime_delivery)
     monkeypatch.setattr(paths_module, "RUNTIME_TRUTH_DIR", runtime_truth)
     monkeypatch.setattr(adjudication_module, "OUTCOMES_DIR", primary_outcomes)
