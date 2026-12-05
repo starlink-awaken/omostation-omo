@@ -72,8 +72,13 @@ def test_no_changed_files_is_not_failure(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(dv, "changed_files_from_git", lambda include_untracked: [])
     report = build_verify_report(
-        _registry([]), run_id=None, files=[], from_diff=True,
-        include_untracked=False, all_checks=False, execute=True,
+        _registry([]),
+        run_id=None,
+        files=[],
+        from_diff=True,
+        include_untracked=False,
+        all_checks=False,
+        execute=True,
     )
     assert report["ok"] is True
     assert report["check_count"] == 0
