@@ -101,3 +101,16 @@ def test_path_helpers_report_unstatable_as_missing(tmp_path: Path) -> None:
     real.write_text("x\n", encoding="utf-8")
     assert _path_exists(real) is True
     assert isinstance(_path_mtime(real), float)
+
+
+def test_blank_ref_is_unresolvable_not_repo_root(tmp_path: Path) -> None:
+    """空串/纯空白 ref 必须判「不可解析」, 不能静默等于 `.`(= 仓库根)。
+
+    对拍实证 (2026-12-07): 终态面 `_ref_is_existing_file` 明确把空白判为未命中,
+    而非终态面 `Path("") == Path(".")` ⇒ `repo_root / ""` 存在 ⇒ 两侧分歧 ——
+    `evidence_refs: [""]` 竟算「证据存在」。
+    """
+    from omo.omo_debt_metrics import _resolve_ref_path
+
+    for blank in ("", "   ", "\t"):
+        assert _resolve_ref_path(tmp_path, blank) is None, repr(blank)
