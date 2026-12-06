@@ -284,6 +284,18 @@ def _load_chain_bind():
     return mod
 
 
+def _closeout_exit_code(report: Mapping[str, Any]) -> int:
+    """closeout 的退出码语义：**是否已落盘**, 不是「结果是不是 ok」。
+
+    债 `OMO-DEBT-WORKFLOW-CLOSEOUT-OK-FIELD-TAUTOLOGY` 选项 ①:
+    `report["ok"]` 是 `status == "ok"` 的恒等式, 与「这次收尾有没有真的写进 run
+    记录、放掉锁」无关 —— 单看它, 一次成功落盘的 `blocked` 收尾与一次被拒的收尾
+    给出同一个 rc=1, 调用方只能解析 stdout 区分。改为看 `applied`:
+    已落盘 ⇒ 0（无论 ok/blocked）; 被拒走 `WorkflowError` ⇒ 由 `main` 返回 2。
+    """
+    return 0 if report.get("applied") else 1
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -547,7 +559,10 @@ def main(
                 print(f"closeout {report['run']['run_id']} as {report['run']['status']}")
                 print(f"verify checks={report['verify']['check_count']} ok={report['verify']['ok']}")
                 print(f"observe={report['observe']['decision']}")
-            return 0 if report["ok"] else 1
+            # rc 说的是「这次收尾有没有真的落盘」, 不是「结果是不是 ok」——
+            # 被拒走 WorkflowError ⇒ rc=2; 已落盘(无论 ok/blocked) ⇒ rc=0。
+            # 与 `close` 对齐, 也让 `&&` 链不再把成功的 blocked 收尾判为失败。
+            return _closeout_exit_code(report)
     except WorkflowError as exc:
         print(f"agent-workflow: {exc}", file=sys.stderr)
         return 2
