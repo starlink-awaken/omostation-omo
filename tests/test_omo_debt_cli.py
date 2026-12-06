@@ -16,7 +16,7 @@ def _seed_legacy_dispatch_snapshot(debt_dir: Path) -> str:
             "id": item_id,
             "primary_lane": "revalidate_now",
             "gate_level": gate_level,
-            "command": f"python3 scripts/omo_debt.py revalidate --omo-dir .omo --id {item_id} --reviewed-at <ISO8601> --dispatch-run-ref {run_ref}",
+            "command": f"uv run --project projects/omo omo debt revalidate --omo-dir .omo --id {item_id} --reviewed-at <ISO8601> --dispatch-run-ref {run_ref}",
         }
 
     owners = [
@@ -189,7 +189,8 @@ def test_debt_schedule_updates_item_state(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "schedule",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -223,7 +224,8 @@ def test_debt_register_creates_new_item(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "register",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -260,7 +262,8 @@ def test_debt_reclassify_updates_dimension_fields(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "reclassify",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -294,7 +297,8 @@ def test_debt_escalate_and_revalidate_update_gate_and_review_state(
     escalate = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "escalate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -311,7 +315,8 @@ def test_debt_escalate_and_revalidate_update_gate_and_review_state(
     revalidate = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -341,7 +346,8 @@ def test_debt_close_and_reopen_update_lifecycle_state(tmp_path: Path) -> None:
     close = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "close",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -355,7 +361,8 @@ def test_debt_close_and_reopen_update_lifecycle_state(tmp_path: Path) -> None:
     reopen = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "reopen",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -387,7 +394,8 @@ def test_debt_refresh_fails_on_invalid_next_review_timestamp(tmp_path: Path) -> 
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "refresh",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -410,7 +418,8 @@ def test_debt_dispatch_requires_owner_routing_packet(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "dispatch",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -441,7 +450,8 @@ def test_debt_dispatch_fails_on_duplicate_timestamp_run(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "dispatch",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -466,7 +476,8 @@ def test_debt_approve_requires_dispatch_packet(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -499,7 +510,8 @@ def test_debt_approve_writes_current_and_record_files_for_gate_item(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -547,7 +559,8 @@ def test_debt_approve_rejects_non_gate_item_and_duplicate_record(
     non_gate = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -577,7 +590,8 @@ def test_debt_approve_rejects_non_gate_item_and_duplicate_record(
     duplicate = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -612,7 +626,8 @@ def test_debt_revalidate_gate_item_requires_matching_approval(tmp_path: Path) ->
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -647,7 +662,8 @@ def test_debt_revalidate_dispatched_item_requires_dispatch_run_ref(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -675,7 +691,8 @@ def test_debt_revalidate_rejects_stale_dispatch_run_ref(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -706,7 +723,8 @@ def test_debt_revalidate_writes_execution_record_for_dispatched_item(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -746,7 +764,8 @@ def test_debt_revalidate_gate_item_succeeds_after_matching_approval(
     approve = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -766,7 +785,8 @@ def test_debt_revalidate_gate_item_succeeds_after_matching_approval(
     revalidate = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -816,7 +836,8 @@ def test_debt_revalidate_rejects_stale_approval_after_new_dispatch(
     approve = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -836,7 +857,8 @@ def test_debt_revalidate_rejects_stale_approval_after_new_dispatch(
     dispatch = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "dispatch",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -850,7 +872,8 @@ def test_debt_revalidate_rejects_stale_approval_after_new_dispatch(
     revalidate = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -883,7 +906,8 @@ def test_debt_campaign_requires_dispatch_packet_when_run_ref_missing(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "campaign",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -905,7 +929,8 @@ def test_debt_campaign_writes_latest_run_outputs(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "campaign",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -943,7 +968,8 @@ def test_debt_campaign_reflects_approval_and_execution_facts(tmp_path: Path) -> 
     approve = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -963,7 +989,8 @@ def test_debt_campaign_reflects_approval_and_execution_facts(tmp_path: Path) -> 
     execute = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -981,7 +1008,8 @@ def test_debt_campaign_reflects_approval_and_execution_facts(tmp_path: Path) -> 
     campaign = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "campaign",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1015,7 +1043,8 @@ def test_debt_report_requires_dispatch_packet_when_run_ref_missing(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1037,7 +1066,8 @@ def test_debt_report_writes_latest_run_outputs(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1070,7 +1100,8 @@ def test_debt_report_reflects_approval_and_execution_facts(tmp_path: Path) -> No
     approve = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "approve",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1090,7 +1121,8 @@ def test_debt_report_reflects_approval_and_execution_facts(tmp_path: Path) -> No
     execute = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "revalidate",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1108,7 +1140,8 @@ def test_debt_report_reflects_approval_and_execution_facts(tmp_path: Path) -> No
     report = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1134,7 +1167,8 @@ def test_debt_report_history_requires_dispatch_runs(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-history",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1192,7 +1226,8 @@ def test_debt_report_history_writes_latest_and_prior_run_metadata(
     latest_report = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1206,7 +1241,8 @@ def test_debt_report_history_writes_latest_and_prior_run_metadata(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-history",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1245,7 +1281,8 @@ def test_debt_report_history_keeps_run_when_reporting_artifact_is_missing(
     latest_report = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1259,7 +1296,8 @@ def test_debt_report_history_keeps_run_when_reporting_artifact_is_missing(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-history",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1286,7 +1324,8 @@ def test_debt_report_diff_requires_history_packet(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-diff",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1311,7 +1350,8 @@ def test_debt_report_diff_writes_no_prior_run_packet_for_single_history_run(
     report = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1325,7 +1365,8 @@ def test_debt_report_diff_writes_no_prior_run_packet_for_single_history_run(
     history = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-history",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1339,7 +1380,8 @@ def test_debt_report_diff_writes_no_prior_run_packet_for_single_history_run(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-diff",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1452,7 +1494,8 @@ def test_debt_report_diff_rederives_metrics_from_facts_not_history_metadata(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-diff",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1557,7 +1600,8 @@ def test_debt_report_diff_writes_owner_diff_from_rederived_run_facts(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-diff",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1592,7 +1636,8 @@ def test_debt_report_trend_requires_history_packet(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1617,7 +1662,8 @@ def test_debt_report_trend_writes_insufficient_history_packet_for_single_history
     report = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1631,7 +1677,8 @@ def test_debt_report_trend_writes_insufficient_history_packet_for_single_history
     history = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-history",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1645,7 +1692,8 @@ def test_debt_report_trend_writes_insufficient_history_packet_for_single_history
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1764,7 +1812,8 @@ def test_debt_report_trend_reads_history_summary_metadata_not_raw_facts(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -1877,7 +1926,8 @@ def test_debt_report_trend_fails_closed_on_missing_history_reporting_metadata(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2057,7 +2107,8 @@ def test_debt_report_trend_writes_owner_block_from_reporting_run_artifacts(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2236,7 +2287,8 @@ def test_debt_report_trend_writes_owner_presence_for_selected_last_window(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2356,7 +2408,8 @@ def test_debt_report_trend_writes_execution_progress_for_selected_last_window(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2479,7 +2532,8 @@ def test_debt_report_trend_writes_state_progress_for_selected_last_window(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2610,7 +2664,8 @@ def test_debt_report_trend_accepts_last_window_override(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2640,7 +2695,8 @@ def test_debt_report_trend_rejects_non_positive_last_window(tmp_path: Path) -> N
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2772,7 +2828,8 @@ def test_debt_report_trend_accepts_inclusive_run_range(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2805,7 +2862,8 @@ def test_debt_report_trend_rejects_partial_run_range(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -2828,7 +2886,8 @@ def test_debt_report_trend_rejects_last_with_run_range(tmp_path: Path) -> None:
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "report-trend",
             "--omo-dir",
             str(tmp_path / ".omo"),

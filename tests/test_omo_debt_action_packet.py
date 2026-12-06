@@ -69,22 +69,22 @@ def test_build_action_packet_routes_entries_into_primary_lanes() -> None:
     assert [entry["id"] for entry in packet["lanes"]["continue_mitigation"]] == ["MITIGATE"]
     assert [entry["id"] for entry in packet["lanes"]["watch_only"]] == ["WATCH"]
     assert packet["lanes"]["revalidate_now"][0]["command_template"] == (
-        "python3 scripts/omo_debt.py revalidate --omo-dir .omo --id REVALIDATE --reviewed-at <RUN_AT>"
+        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at <RUN_AT>"
     )
     assert packet["lanes"]["revalidate_now"][0]["shell_command"] == (
-        "python3 scripts/omo_debt.py revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     )
     assert packet["lanes"]["revalidate_now"][0]["suggested_command"] == (
-        "python3 scripts/omo_debt.py revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     )
     assert packet["lanes"]["schedule_now"][0]["command_template"] == (
-        "python3 scripts/omo_debt.py schedule --omo-dir .omo --id SCHEDULE --next-review-at <NEXT_REVIEW_AT>"
+        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at <NEXT_REVIEW_AT>"
     )
     assert packet["lanes"]["schedule_now"][0]["shell_command"] == (
-        "python3 scripts/omo_debt.py schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
+        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
     )
     assert packet["lanes"]["schedule_now"][0]["suggested_command"] == (
-        "python3 scripts/omo_debt.py schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
+        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
     )
     assert packet["lanes"]["continue_mitigation"][0]["shell_command"] == (
         "manual: continue mitigation with omo-governance"
@@ -113,3 +113,50 @@ def test_build_action_packet_keeps_revalidate_above_escalate_for_stale_items() -
 
     assert [entry["id"] for entry in packet["lanes"]["revalidate_now"]] == ["STALE_GATE"]
     assert packet["lanes"]["escalate_now"] == []
+
+
+def test_build_action_packet_emits_only_runnable_commands() -> None:
+    """命令面回归: 派发命令不得再指向已删除的 `scripts/omo_debt.py`。
+
+    债条目 OMO-DEBT-PACKET-COMMAND-DEAD-SCRIPT: 生成器曾产出
+    `python3 scripts/omo_debt.py ...`, 而该脚本在 e41a1d7 已被当死模块删除,
+    packet 与 8 个测试文件却仍逐字钉住它 —— 按 packet 执行的人拿到的是不可执行
+    命令, 而判据面全绿。口径: 非 manual 命令必须以
+    `uv run --project projects/omo omo debt ` 开头 (与 .omo/cron/registry.yaml
+    的排程调用同形), 且不含 `scripts/` 死路径。
+    """
+    review_queue = {
+        "generated_at": "2026-06-10T00:00:00Z",
+        "defaults": {
+            "review_window_days": 7,
+            "escalation_threshold_days": 3,
+        },
+        "due_now": [
+            _entry("REVALIDATE", stale_evidence=True, overdue_by=1),
+            _entry("ESCALATE", gate_level="watchlist", stale_evidence=False, overdue_by=4),
+        ],
+        "upcoming": [],
+        "escalation_candidates": [
+            _entry("ESCALATE", gate_level="watchlist", stale_evidence=False, overdue_by=4),
+        ],
+        "unscheduled": [
+            _entry("SCHEDULE", next_review_at=None),
+        ],
+        "summary": {},
+    }
+
+    packet = build_action_packet(review_queue, now="2026-06-10T00:00:00Z")
+
+    commands = [
+        entry[key]
+        for lane in packet["lanes"].values()
+        for entry in lane
+        for key in ("command_template", "shell_command", "suggested_command")
+        if entry.get(key)
+    ]
+    assert commands
+    for cmd in commands:
+        assert "scripts/" not in cmd, cmd
+        if cmd.startswith("manual:"):
+            continue
+        assert cmd.startswith("uv run --project projects/omo omo debt "), cmd

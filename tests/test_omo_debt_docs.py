@@ -6,8 +6,8 @@ from pathlib import Path
 def test_omo_agent_documents_debt_refresh_flow() -> None:
     content = Path(".omo/_knowledge/usage/AGENT.md").read_text(encoding="utf-8")
 
-    assert "python3 scripts/omo_debt.py refresh --omo-dir .omo" in content
-    assert "python3 scripts/omo_debt.py dispatch --omo-dir .omo --now" in content
+    assert "uv run --project projects/omo omo debt refresh --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt dispatch --omo-dir .omo --now" in content
     assert ".omo/debt/review-queue/current.yaml" in content
     assert ".omo/debt/action-packet/current.yaml" in content
     assert ".omo/debt/action-packet/current.md" in content
@@ -32,7 +32,7 @@ def test_omo_agent_documents_debt_refresh_flow() -> None:
     assert "bash bin/verify-omo.sh" in content
     assert "overdue review count" in content
     assert "next-review queue" in content
-    assert "python3 scripts/omo_debt.py approve --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt approve --omo-dir .omo" in content
     assert ".omo/debt/approvals/<ITEM_ID>/current.yaml" in content
     assert "gate-level dispatched revalidate items" in content.lower()
     assert "execute_revalidate" in content
@@ -41,12 +41,12 @@ def test_omo_agent_documents_debt_refresh_flow() -> None:
     assert "--dispatch-run-ref" in content
     assert ".omo/debt/dispatch/executions/<RUN_STAMP>/" in content
     assert "stale dispatched commands fail closed" in content.lower()
-    assert "python3 scripts/omo_debt.py campaign --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt campaign --omo-dir .omo" in content
     assert ".omo/debt/campaign/current.yaml" in content
     assert "pending_approval" in content
     assert "ready_to_execute" in content
     assert "executed" in content
-    assert "python3 scripts/omo_debt.py report --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt report --omo-dir .omo" in content
     assert "python3 scripts/sync_omo_state.py --omo-dir .omo" in content
     assert ".omo/debt/reporting/current.yaml" in content
     assert ".omo/debt/reporting/runs/<RUN_STAMP>/current.yaml" in content
@@ -60,13 +60,13 @@ def test_omo_agent_documents_debt_refresh_flow() -> None:
     assert "execution completion" in content.lower()
     assert "latest-run compact rollup" in content.lower()
     assert "not cross-run history" in content.lower()
-    assert "python3 scripts/omo_debt.py report-history --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt report-history --omo-dir .omo" in content
     assert ".omo/debt/reporting/history/current.yaml" in content
     assert ".omo/debt/reporting/history/current.md" in content
     assert "latest run" in content.lower()
     assert "prior run" in content.lower()
     assert "prerequisite for later diff work" in content.lower()
-    assert "python3 scripts/omo_debt.py report-diff --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt report-diff --omo-dir .omo" in content
     assert ".omo/debt/reporting/diff/current.yaml" in content
     assert ".omo/debt/reporting/diff/current.md" in content
     assert "no_prior_run" in content
@@ -76,10 +76,10 @@ def test_omo_agent_documents_debt_refresh_flow() -> None:
     assert "shared owners" in content.lower()
     assert "added owners" in content.lower()
     assert "removed owners" in content.lower()
-    assert "python3 scripts/omo_debt.py report-trend --omo-dir .omo" in content
-    assert "python3 scripts/omo_debt.py report-trend --omo-dir .omo --last <N>" in content
+    assert "uv run --project projects/omo omo debt report-trend --omo-dir .omo" in content
+    assert "uv run --project projects/omo omo debt report-trend --omo-dir .omo --last <N>" in content
     assert (
-        "python3 scripts/omo_debt.py report-trend --omo-dir .omo --from-run-stamp <STAMP> --to-run-stamp <STAMP>"
+        "uv run --project projects/omo omo debt report-trend --omo-dir .omo --from-run-stamp <STAMP> --to-run-stamp <STAMP>"
         in content
     )
     assert ".omo/debt/reporting/trend/current.yaml" in content

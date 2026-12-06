@@ -5,7 +5,7 @@
 同文件 close/desc/reopen 传 `_now_iso()`, 是正确写法。
 
 实现: in-process 调 `omo.omo_debt_cli.main(argv)`。不用 subprocess —— 本仓不存在
-`scripts/omo_debt.py`, `tests/test_omo_debt_cli.py` 里按该路径起子进程的用例在本布局下
+`omo.omo_debt`, `tests/test_omo_debt_cli.py` 里按该路径起子进程的用例在本布局下
 必然红, 只靠 `requires_real_omo` 的默认 skip 掩盖, 断言写在那里钉不住任何东西。
 """
 
