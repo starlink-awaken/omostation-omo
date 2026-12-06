@@ -2030,6 +2030,12 @@ def closeout_run(
     closeout_payload = {
         "status": status,
         "ok": status == "ok",
+        # ``ok`` 是 status 的恒等式, 说的是「这次收尾的结果是不是 ok」;
+        # ``applied``/``outcome`` 说的才是「这次收尾有没有真的落盘」。两者必须分开,
+        # 否则调用方无法区分「被拒」与「已落盘但结果非 ok」—— 详见债条目
+        # OMO-DEBT-WORKFLOW-CLOSEOUT-OK-FIELD-TAUTOLOGY (选项 ①)。
+        "applied": True,
+        "outcome": status,
         "error": verify_report.get("reason") or "",
         "verify_ok": verify_report["ok"],
         "observe_decision": observe_report["decision"],
@@ -2054,6 +2060,8 @@ def closeout_run(
     )
     report = {
         "ok": status == "ok",
+        "applied": True,
+        "outcome": status,
         "run": payload,
         "verify": verify_report,
         "observe": observe_report,
@@ -2065,6 +2073,8 @@ def closeout_run(
             "run_id": run_id,
             "status": status,
             "ok": report["ok"],
+            "applied": report["applied"],
+            "outcome": report["outcome"],
             "verify_ok": verify_report["ok"],
             "observe_decision": observe_report["decision"],
         },
