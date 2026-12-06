@@ -943,6 +943,42 @@ class TestOmoDebt:
         assert data["history"][-1]["action"] == "update_description"
         assert "description 已更新" in capsys.readouterr().out
 
+    def test_cmd_debt_desc_note_is_bounded_not_full_text(self, capsys, tmp_path: Path) -> None:
+        """历史 note 只记 digest 与长度差, 不再嵌入新旧全文。
+
+        债 OMO-DEBT-DESC-HISTORY-EMBEDS-FULL-EVIDENCE-TEXT: 原 note 形如
+        `Updated description from '<旧全文>' to '<新全文>'`, 多次重写把同一正文的
+        多个全量版本留在文件里 (实测全库 history 体积 ≈ 正文 3 倍)。口径与
+        outcome_feedback.py 的 `note_digest` 先例对齐。
+        """
+        omo_dir = tmp_path
+        debt_dir = omo_dir / "debt" / "items"
+        debt_dir.mkdir(parents=True)
+        old_desc = "旧正文 " * 400
+        new_desc = "新正文 " * 400
+        (debt_dir / "DEBT-X.yaml").write_text(
+            yaml.dump(
+                {
+                    "id": "DEBT-X",
+                    "title": "x",
+                    "description": old_desc,
+                    "lifecycle_state": "identified",
+                    "history": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        ret = cmd_debt_desc(omo_dir, "DEBT-X", new_desc, dry_run=False)
+        assert ret == 0
+        data = yaml.safe_load((debt_dir / "DEBT-X.yaml").read_text(encoding="utf-8"))
+        note = data["history"][-1]["note"]
+        assert old_desc not in note
+        assert new_desc not in note
+        assert f"{len(old_desc)} -> {len(new_desc)} chars" in note
+        assert "sha256:" in note
+        assert len(note) < 400
+        assert "description 已更新" in capsys.readouterr().out
+
     def test_cmd_debt_desc_unknown_id(self, capsys, tmp_path: Path) -> None:
         """未知 debt_id 返回 1."""
         omo_dir = tmp_path

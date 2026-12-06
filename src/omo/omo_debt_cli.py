@@ -12,6 +12,7 @@ P110 关联: TASK-F7114ABA (omo lint god-module 硬规则 800L, omo_debt 1085L
 from __future__ import annotations
 
 import argparse
+import hashlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +24,10 @@ from .omo_debt_receipt import record_broker_write
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _digest(value: str) -> str:
+    return f"sha256:{hashlib.sha256(value.encode('utf-8')).hexdigest()}"
 
 
 TERMINAL_LIFECYCLE_STATES = frozenset({"resolved", "closed"})
@@ -224,7 +229,8 @@ def cmd_debt_desc(
     append_history(
         payload,
         "update_description",
-        f"Updated description from '{old_desc}' to '{description}'.",
+        f"Updated description ({len(old_desc)} -> {len(description)} chars; "
+        f"{_digest(str(old_desc))} -> {_digest(description)}).",
         actor=actor,
         timestamp=_now_iso(),
     )
