@@ -35,7 +35,8 @@ def test_debt_refresh_writes_dashboard_review_queue_and_action_packet(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "refresh",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -164,7 +165,8 @@ def test_debt_dispatch_writes_current_and_immutable_run_artifacts(
     result = subprocess.run(
         [
             sys.executable,
-            "scripts/omo_debt.py",
+            "-m",
+            "omo.omo_debt",
             "dispatch",
             "--omo-dir",
             str(tmp_path / ".omo"),
@@ -210,7 +212,7 @@ def test_debt_dispatch_writes_current_and_immutable_run_artifacts(
     assert current_yaml["summary"]["total_dispatched_items"] == 7
     first_entry = current_yaml["owners"][0]["entries"][0]
     assert first_entry["command"] == (
-        "python3 scripts/omo_debt.py schedule --omo-dir .omo --id SB_DECOMPOSITION "
+        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SB_DECOMPOSITION "
         "--next-review-at 2026-06-10T01:47:00Z"
     )
     assert "command_template" not in first_entry
@@ -224,6 +226,6 @@ def test_debt_dispatch_writes_current_and_immutable_run_artifacts(
     assert "## Owner: omo-governance" in current_md
     assert "### Frozen Commands" in current_md
     assert (
-        "- `SB_DECOMPOSITION` — `python3 scripts/omo_debt.py schedule --omo-dir .omo --id "
+        "- `SB_DECOMPOSITION` — `uv run --project projects/omo omo debt schedule --omo-dir .omo --id "
         "SB_DECOMPOSITION --next-review-at 2026-06-10T01:47:00Z`"
     ) in current_md
