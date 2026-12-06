@@ -8,6 +8,18 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+def _nonempty(value: str) -> str:
+    """拒绝空/纯空白的证据文本。
+
+    债 OMO-DEBT-WORKFLOW-CLOSEOUT-EVIDENCE-UNVALIDATED-IMMUTABLE: `--evidence` 是
+    `action="append"`, `status=ok` 只要求「至少一个」, 挡不住 `--evidence ""`
+    ⇒ 空证据行照样落进 run 审计记录。
+    """
+    if not value.strip():
+        raise argparse.ArgumentTypeError("evidence must not be empty or whitespace-only")
+    return value
+
+
 from .core import (
     REGISTRY_PATH,
     WorkflowError,
@@ -202,6 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--evidence",
         action="append",
         default=[],
+        type=_nonempty,
         help="Evidence note (required when --status ok; ADR-0209 A1)",
     )
     p_close.add_argument("--keep-locks", action="store_true")
@@ -210,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_closeout = sub.add_parser("closeout", help="Verify, observe, record evidence, and close a run")
     p_closeout.add_argument("run_id")
     p_closeout.add_argument("--status", choices=["ok", "failed", "blocked"], default="ok")
-    p_closeout.add_argument("--evidence", action="append", default=[])
+    p_closeout.add_argument("--evidence", action="append", default=[], type=_nonempty)
     p_closeout.add_argument("--from-diff", action="store_true")
     p_closeout.add_argument("--file", action="append", default=[])
     p_closeout.add_argument("--include-untracked", action="store_true")
