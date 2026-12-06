@@ -8,6 +8,18 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .core import (
+    REGISTRY_PATH,
+    WorkflowError,
+    changed_files_from_git,
+    context_from_args,
+    is_default_registry_path,
+    load_registry,
+    validate_agent_profile,
+    workflow_by_id,
+)
+
+
 def _nonempty(value: str) -> str:
     """拒绝空/纯空白的证据文本。
 
@@ -20,16 +32,6 @@ def _nonempty(value: str) -> str:
     return value
 
 
-from .core import (
-    REGISTRY_PATH,
-    WorkflowError,
-    changed_files_from_git,
-    context_from_args,
-    is_default_registry_path,
-    load_registry,
-    validate_agent_profile,
-    workflow_by_id,
-)
 from .diagnostics import (
     build_status_report,
     build_verify_report,
