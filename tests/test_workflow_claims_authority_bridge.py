@@ -3804,3 +3804,82 @@ def test_ac394_spec_digest_binds_worktree_bytes_across_git_states(
     # changes which bytes are verified.
     verified = claims_authority._verify_production_observe_request(request, paths)
     assert verified["run_id"] == "run-authority"
+
+
+# ---------------------------------------------------------------------------
+# PITFALL-GAT-018: 同身份 heartbeat 的过期租约宽限续租
+# (租约 15min 无续期豁免 = 暂停即死锁; 宽限窗对齐 lock TTL 24h)
+# ---------------------------------------------------------------------------
+
+
+def _age_claim_lease(store: _AuthorityStore, run_id: str, *, minutes: int) -> None:
+    expired_at = (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+    store._connection.execute(
+        "UPDATE claims SET expires_at=? WHERE run_id=?",
+        (expired_at, run_id),
+    )
+
+
+def test_gat018_stale_heartbeat_within_window_carries_renewal_marker(
+    store: _AuthorityStore,
+) -> None:
+    claim = _observe_member(store, run_id="run-gat018-a", ordinal=0)
+    _age_claim_lease(store, "run-gat018-a", minutes=10)  # 过期 10 分钟 ≤ 24h 窗
+
+    begin = store.begin_claim_mutation(_begin_mutation_request(store, [claim], run_id="run-gat018-a"))
+
+    assert begin["stale_lease_renewal"] is True
+
+
+def test_gat018_stale_heartbeat_beyond_window_is_refused(store: _AuthorityStore) -> None:
+    claim = _observe_member(store, run_id="run-gat018-b", ordinal=0)
+    _age_claim_lease(store, "run-gat018-b", minutes=25 * 60)  # 25h > 24h 窗
+
+    with pytest.raises(AuthorityError, match="CLAIM_LEASE_EXPIRED"):
+        store.begin_claim_mutation(_begin_mutation_request(store, [claim], run_id="run-gat018-b"))
+
+
+def test_gat018_close_claim_takeover_stay_lease_gated(store: _AuthorityStore) -> None:
+    claim = _observe_member(store, run_id="run-gat018-c", ordinal=0)
+    _age_claim_lease(store, "run-gat018-c", minutes=10)
+
+    for operation in ("close", "claim", "takeover"):
+        with pytest.raises(AuthorityError, match="CLAIM_LEASE_EXPIRED"):
+            store.begin_claim_mutation(
+                _begin_mutation_request(store, [claim], operation=operation, run_id="run-gat018-c")
+            )
+
+
+def test_gat018_lease_window_helper_boundary_math() -> None:
+    now = "2026-12-06T00:00:00Z"
+    # 恰在边界 (含) 仍可续
+    assert claims_authority._lease_expired_within("2026-12-05T00:00:00Z", now, 86400) is True
+    # 超窗
+    assert claims_authority._lease_expired_within("2026-12-04T23:59:59Z", now, 86400) is False
+    # 未过期不算「过期落在窗内」
+    assert claims_authority._lease_expired_within("2026-12-06T00:00:01Z", now, 86400) is False
+    # 解析失败 fail-closed
+    assert claims_authority._lease_expired_within("not-a-timestamp", now, 86400) is False
+
+
+def test_gat018_settled_stale_renewal_refreshes_lease(store: _AuthorityStore) -> None:
+    claim = _observe_member(store, run_id="run-gat018-d", ordinal=0)
+    _age_claim_lease(store, "run-gat018-d", minutes=10)
+    begin = store.begin_claim_mutation(_begin_mutation_request(store, [claim], run_id="run-gat018-d"))
+    assert begin["stale_lease_renewal"] is True
+
+    settled = store.settle_claim_mutation(
+        _settle_mutation_request(
+            store,
+            begin,
+            outcome="applied",
+            resulting_run_digest=_digest("d"),  # run 文件不变
+            resulting_lock_set_digest=_digest("f"),  # 心跳续期 = 锁面变化
+        )
+    )
+    assert settled["outcome"] == "applied"
+    assert settled["members"][0]["lease_epoch"] == int(claim["lease_epoch"]) + 1
+
+    renewed = [store._member_from_row(row) for row in store._claim_rows("run-gat018-d")]
+    again = store.begin_claim_mutation(_begin_mutation_request(store, renewed, run_id="run-gat018-d"))
+    assert "stale_lease_renewal" not in again  # 新租约: 正常心跳不再带标记

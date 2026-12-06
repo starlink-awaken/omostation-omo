@@ -185,6 +185,26 @@ def _lease_expiry(minutes: int = 15) -> str:
     return (_clock_now() + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
 
 
+#: 同身份 heartbeat 的过期续租宽限窗（秒）。对齐锁面 zombie_stale_heartbeat 的
+#: 4h 判定到 lock TTL 24h 为止: 窗口内「持有者回来了」可自愈; 超窗即视为弃置,
+#: 走 lock zombie_expired → prune(expire) → 重新 claim 的既有通道。
+#: (PITFALL-GAT-018: 租约 15min + 无续期豁免 = 暂停即死锁)
+CLAIM_LEASE_STALE_RENEWAL_MAX_SECONDS = 86400
+
+
+def _lease_expired_within(expires_at: str, now: str, window_seconds: int) -> bool:
+    """过期时长是否落在宽限窗内 (含边界); 解析失败一律 False = fail-closed。"""
+    from datetime import timedelta
+
+    try:
+        expired_at = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        now_dt = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    age = now_dt - expired_at
+    return timedelta(0) <= age <= timedelta(seconds=window_seconds)
+
+
 def _canonical_json_full(value: Any) -> str:
     return json.dumps(
         value,
@@ -2263,11 +2283,21 @@ class _AuthorityStore:
                     raise AuthorityError("CLAIM_VERSION_STALE", "member_version")
                 raise AuthorityError("CLAIM_SCOPE_VIOLATION", "complete_run_members")
             now = _utc_now()
+            stale_lease_renewal = False
             for row in rows:
                 if row["state"] != "active" or row["intent_or_fence_id"] is not None:
                     raise AuthorityError("LEGACY_DRAIN_INCOMPLETE", "claim_frozen")
-                if str(row["expires_at"]) <= now and operation != "expire":
-                    raise AuthorityError("CLAIM_LEASE_EXPIRED")
+                expired = str(row["expires_at"]) <= now
+                if expired and operation != "expire":
+                    # PITFALL-GAT-018: 同身份 heartbeat 在宽限窗内允许过期续租
+                    # (身份五元组仍经 _verify_production_mutation_request 强校验,
+                    #  异身份/异克隆依旧 IDENTITY_MISMATCH; settle 续 epoch 可审计)。
+                    if operation == "heartbeat" and _lease_expired_within(
+                        str(row["expires_at"]), now, CLAIM_LEASE_STALE_RENEWAL_MAX_SECONDS
+                    ):
+                        stale_lease_renewal = True
+                    else:
+                        raise AuthorityError("CLAIM_LEASE_EXPIRED")
             mutation_batch_id = canonical_digest(
                 {
                     "authority_id": self.authority_id,
@@ -2305,21 +2335,22 @@ class _AuthorityStore:
                     for member in actual_members
                 ],
             )
-            receipt = self._new_receipt(
-                {
-                    "operation": "begin-claim-mutation",
-                    "request_id": request_id,
-                    "mutation_operation": operation,
-                    "mutation_batch_id": mutation_batch_id,
-                    "settlement_request_id": settlement_request_id,
-                    "run_id": run_id,
-                    "state": "reserved",
-                    "members": actual_members,
-                    "pre_run_digest": pre_run_digest,
-                    "pre_lock_set_digest": pre_lock_digest,
-                    "mutation_process_identity_digest": mutation_process_identity,
-                }
-            )
+            receipt_fields = {
+                "operation": "begin-claim-mutation",
+                "request_id": request_id,
+                "mutation_operation": operation,
+                "mutation_batch_id": mutation_batch_id,
+                "settlement_request_id": settlement_request_id,
+                "run_id": run_id,
+                "state": "reserved",
+                "members": actual_members,
+                "pre_run_digest": pre_run_digest,
+                "pre_lock_set_digest": pre_lock_digest,
+                "mutation_process_identity_digest": mutation_process_identity,
+            }
+            if stale_lease_renewal:
+                receipt_fields["stale_lease_renewal"] = True
+            receipt = self._new_receipt(receipt_fields)
             self._insert_receipt_and_idempotency(
                 receipt,
                 request_id=request_id,
