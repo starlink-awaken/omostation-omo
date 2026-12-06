@@ -237,6 +237,18 @@ def cmd_debt_desc(
     return 0
 
 
+def _nonempty(value: str) -> str:
+    """拒绝空/纯空白的证据文本。
+
+    债 OMO-DEBT-BROKER-WRITE-VERBS-ACCEPT-EMPTY-EVIDENCE-TEXT: `--title` / `--description`
+    曾是 `required=True` —— 那只挡「缺参数」, 挡不住 `--title ""`/`--title "  "`,
+    于是写动词以 rc=0 静默把审计正文覆盖成空 (含 6353→0 一手事故)。
+    """
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty or whitespace-only")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI 入口. 业务函数从 omo_debt 惰性导入 (避免循环)."""
     # 业务函数 imports (移到这里避免 omo_debt 顶层 re-export 时的循环)
@@ -271,7 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     register_parser = subparsers.add_parser("register")
     register_parser.add_argument("--omo-dir", default=".omo")
     register_parser.add_argument("--id", required=True)
-    register_parser.add_argument("--title", required=True)
+    register_parser.add_argument("--title", required=True, type=_nonempty)
     register_parser.add_argument("--dimension", required=True)
     register_parser.add_argument("--subdimension", required=True)
     register_parser.add_argument("--severity", required=True)
@@ -417,7 +429,7 @@ def main(argv: list[str] | None = None) -> int:
     desc_parser = subparsers.add_parser("desc")
     desc_parser.add_argument("--omo-dir", default=".omo")
     desc_parser.add_argument("--id", required=True)
-    desc_parser.add_argument("--description", required=True)
+    desc_parser.add_argument("--description", required=True, type=_nonempty)
     desc_parser.add_argument("--actor", default="", help="Who performed this action")
     desc_parser.add_argument(
         "--dry-run",
