@@ -77,7 +77,12 @@ def collect_stale_evidence_item_ids(items: tuple[DebtItem, ...], repo_root: Path
     for item in items:
         if item.lifecycle_state in TERMINAL_STATES:
             continue
-        if not item.evidence_refs or not item.mitigation_refs:
+        # `mitigation_refs` 的必填性没有任何权威出处 (`.omo/standards/` /
+        # `docs/governance/` / registry 三处均无), 而全库 154 条里 122 条为空 ——
+        # 把它当硬条件等于让大多数条目永远脱离不了 stale。它仍作为证据参与下面的
+        # 存在性/新鲜度检查 (有就查), 但「为空即 stale」不再成立。
+        # 债 OMO-DEBT-EVIDENCE-REF-ACCEPTANCE-TWO-JUDGES §2 / §7③。
+        if not item.evidence_refs:
             stale_ids.add(item.id)
             continue
         resolved = tuple(_resolve_ref_path(repo_root, ref) for ref in (*item.evidence_refs, *item.mitigation_refs))
