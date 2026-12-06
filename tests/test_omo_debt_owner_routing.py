@@ -30,8 +30,8 @@ def _entry(
         "last_reviewed_at": last_reviewed_at,
         "stale_evidence": True,
         "overdue_by": overdue_by,
-        "command_template": "python3 scripts/omo_debt.py revalidate --omo-dir .omo --id <ID> --reviewed-at <RUN_AT>",
-        "shell_command": "python3 scripts/omo_debt.py revalidate --omo-dir .omo --id ITEM --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "command_template": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id <ID> --reviewed-at <RUN_AT>",
+        "shell_command": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id ITEM --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)",
     }
 
 

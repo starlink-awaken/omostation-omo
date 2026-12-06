@@ -93,7 +93,7 @@ Debt ledger 机制必须验证：
 2. `.omo/debt/items/*.yaml` 保持 pointer-based truth，而不是复制 task/project 状态。
 3. `scripts/omo_debt_metrics.py` 能从 ledger 派生 debt health / entropy / backlog / coupling 指标。
 4. `scripts/sync_omo_state.py` 只把 debt summary 和 refs 写回 `state/system.yaml`。
-5. `python3 scripts/omo_debt.py register|schedule|refresh` 的 lifecycle / generated outputs 可重放。
+5. `uv run --project projects/omo omo debt register|schedule|refresh` 的 lifecycle / generated outputs 可重放。
 6. `.omo/AGENT.md` 必须记录 debt refresh 与 full verification 命令。
 
 ## 8. Test Plan References

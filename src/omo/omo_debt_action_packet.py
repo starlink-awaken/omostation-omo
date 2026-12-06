@@ -7,26 +7,28 @@ from typing import Any
 def _schedule_command(item_id: str, now: str, review_window_days: int) -> str:
     next_review = (datetime.fromisoformat(now) + timedelta(days=review_window_days)).isoformat()
     next_review = next_review.replace("+00:00", "Z")
-    return f"python3 scripts/omo_debt.py schedule --omo-dir .omo --id {item_id} --next-review-at {next_review}"
+    return (
+        f"uv run --project projects/omo omo debt schedule --omo-dir .omo --id {item_id} --next-review-at {next_review}"
+    )
 
 
 def _schedule_command_template(item_id: str) -> str:
-    return f"python3 scripts/omo_debt.py schedule --omo-dir .omo --id {item_id} --next-review-at <NEXT_REVIEW_AT>"
+    return f"uv run --project projects/omo omo debt schedule --omo-dir .omo --id {item_id} --next-review-at <NEXT_REVIEW_AT>"
 
 
 def _revalidate_command_template(item_id: str) -> str:
-    return f"python3 scripts/omo_debt.py revalidate --omo-dir .omo --id {item_id} --reviewed-at <RUN_AT>"
+    return f"uv run --project projects/omo omo debt revalidate --omo-dir .omo --id {item_id} --reviewed-at <RUN_AT>"
 
 
 def _revalidate_shell_command(item_id: str) -> str:
     return (
-        "python3 scripts/omo_debt.py revalidate --omo-dir .omo "
+        "uv run --project projects/omo omo debt revalidate --omo-dir .omo "
         f"--id {item_id} --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     )
 
 
 def _escalate_command(item_id: str) -> str:
-    return f"python3 scripts/omo_debt.py escalate --omo-dir .omo --id {item_id} --gate-level gate"
+    return f"uv run --project projects/omo omo debt escalate --omo-dir .omo --id {item_id} --gate-level gate"
 
 
 def build_action_packet(review_queue: dict[str, Any], now: str) -> dict[str, Any]:
