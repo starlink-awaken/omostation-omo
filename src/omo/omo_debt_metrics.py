@@ -35,6 +35,11 @@ def _resolve_ref_path(repo_root: Path, ref: object) -> Path | None:
     """
     if not isinstance(ref, str):
         return None
+    # 空串/纯空白不是路径: `Path("")` 静默等于 `.`(= repo_root), 于是
+    # `evidence_refs: [""]` 会被当成「证据存在且就是仓库根」—— 终态面
+    # `_ref_is_existing_file` 明确把空白判为未命中, 两侧对拍在此分歧。
+    if not ref.strip():
+        return None
     ref_path = Path(ref)
     if ref_path.is_absolute():
         return ref_path
