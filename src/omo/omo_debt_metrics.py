@@ -41,6 +41,30 @@ def _resolve_ref_path(repo_root: Path, ref: object) -> Path | None:
     return repo_root / ref_path
 
 
+def _path_exists(path: Path) -> bool:
+    """`stat` 失败 ⇒ 未命中, 不上抛。
+
+    与终态面 `bin/ssot/_shared.py:_ref_is_existing_file` 同一契约 (读不出当未命中)。
+    refs 里写散文注解是既有用法, 而散文可以任意长: 超长名在 Linux 上抛
+    `ENAMETOOLONG`, macOS 同名 `Errno 63`。不兜住就会让整份债务投影平面崩 ——
+    2026-12-07 实证: 条目 `DIRECT-IO-GATE-TWO-TREES-TWO-COPIES` 的 400 字 ref,
+    只要它前面的 ref 恰好都存在 (any 不短路), `collect_stale_evidence_item_ids`
+    就当场抛 `OSError` (合成复现见 tests/test_omo_debt_metrics_ref_robustness.py)。
+    """
+    try:
+        return path.exists()
+    except (OSError, ValueError):
+        return False
+
+
+def _path_mtime(path: Path) -> float | None:
+    """mtime 取不到返回 None (与「取到了」可分), 不折算成任何时刻。"""
+    try:
+        return path.stat().st_mtime
+    except (OSError, ValueError):
+        return None
+
+
 def _parse_iso8601(value: str) -> datetime:
     """解析债务条目里的时间戳, naive 一律按 UTC 处理。
 
@@ -91,14 +115,17 @@ def collect_stale_evidence_item_ids(items: tuple[DebtItem, ...], repo_root: Path
             stale_ids.add(item.id)
             continue
         refs = tuple(path for path in resolved if path is not None)
-        if any(not ref.exists() for ref in refs):
+        if any(not _path_exists(ref) for ref in refs):
             stale_ids.add(item.id)
             continue
         if not item.last_reviewed_at:
             stale_ids.add(item.id)
             continue
         last_reviewed = _parse_iso8601(item.last_reviewed_at)
-        if any(datetime.fromtimestamp(ref.stat().st_mtime, tz=UTC) > last_reviewed for ref in refs):
+        if any(
+            (mtime := _path_mtime(ref)) is not None and datetime.fromtimestamp(mtime, tz=UTC) > last_reviewed
+            for ref in refs
+        ):
             stale_ids.add(item.id)
     return stale_ids
 
