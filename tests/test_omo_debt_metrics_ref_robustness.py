@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from omo.omo_debt_metrics import (
@@ -35,7 +36,25 @@ LONG_PROSE_REF = (
 )
 
 
-def _item(tmp_path: Path, *, evidence_refs: tuple[str, ...], mitigation_refs: tuple[str, ...] = ()) -> DebtItem:
+def _reviewed_after_now() -> str:
+    """复审日必须相对 now 派生。
+
+    写死日期 (如 `2026-12-06`) 是时钟炸弹: `_parse_iso8601` 把日期-only 解释为
+    当日 23:59:59.999999Z, 而 fixture 文件的 mtime 是「跑用例的时刻」——
+    一旦过了那一天, 文件就永远新于复审日 ⇒ `test_existing_refs_are_not_stale`
+    从「正控制」变成恒红, 与代码零关系 (2026-12-07 起实测必红;
+    main 最后一次 CI 跑在 12-06 ⇒ 陈旧绿)。取「明天」保证任何时刻都在 mtime 之后。
+    """
+    return (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
+
+
+def _item(
+    tmp_path: Path,
+    *,
+    evidence_refs: tuple[str, ...],
+    mitigation_refs: tuple[str, ...] = (),
+    last_reviewed_at: str | None = None,
+) -> DebtItem:
     return DebtItem(
         id="SYNTH-REF-ROBUSTNESS",
         title="synthetic",
@@ -52,7 +71,7 @@ def _item(tmp_path: Path, *, evidence_refs: tuple[str, ...], mitigation_refs: tu
         evidence_refs=evidence_refs,
         mitigation_refs=mitigation_refs,
         opened_at="2026-12-07T00:00:00+00:00",
-        last_reviewed_at="2026-12-06",
+        last_reviewed_at=last_reviewed_at or _reviewed_after_now(),
         next_review_at="2026-12-14",
         gate_level="none",
         history=(),
