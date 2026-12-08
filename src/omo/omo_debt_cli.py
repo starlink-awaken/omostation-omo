@@ -302,9 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     register_parser.add_argument("--scope", default="governance_kernel")
     register_parser.add_argument("--weight", type=float, default=0.05)
     register_parser.add_argument("--entropy-class", default="classification")
-    register_parser.add_argument(
-        "--affected-root", action="append", default=[], help="受影响根 (可重复; 默认 .omo)"
-    )
+    register_parser.add_argument("--affected-root", action="append", default=[], help="受影响根 (可重复; 默认 .omo)")
     register_parser.add_argument("--gate-level", default="none")
     register_parser.add_argument("--actor", default="", help="Who performed this action (default: empty)")
     register_parser.add_argument("--x1-policy-ref", default="", help="X1 governance policy reference ID")
