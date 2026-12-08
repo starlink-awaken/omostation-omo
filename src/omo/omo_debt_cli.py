@@ -294,6 +294,18 @@ def main(argv: list[str] | None = None) -> int:
     register_parser.add_argument("--subdimension", required=True)
     register_parser.add_argument("--severity", required=True)
     register_parser.add_argument("--owner", required=True)
+    # 元数据 flag (2026-12-08): 此前 register_item 把 domain/scope/weight/
+    # entropy_class/affected_roots/gate_level 全部硬编码, CLI 不暴露 ⇒ 经 broker
+    # 登记的条目元数据永远不准, 与手写条目不可比, 合规登记也无从谈起。
+    # 缺省值与原硬编码一致 ⇒ 老调用方行为不变。
+    register_parser.add_argument("--domain", default="workspace")
+    register_parser.add_argument("--scope", default="governance_kernel")
+    register_parser.add_argument("--weight", type=float, default=0.05)
+    register_parser.add_argument("--entropy-class", default="classification")
+    register_parser.add_argument(
+        "--affected-root", action="append", default=[], help="受影响根 (可重复; 默认 .omo)"
+    )
+    register_parser.add_argument("--gate-level", default="none")
     register_parser.add_argument("--actor", default="", help="Who performed this action (default: empty)")
     register_parser.add_argument("--x1-policy-ref", default="", help="X1 governance policy reference ID")
     register_parser.add_argument("--x2-freshness", default="", help="X2 freshness timestamp (ISO 8601)")
