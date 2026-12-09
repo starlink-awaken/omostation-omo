@@ -16,7 +16,7 @@ def _seed_legacy_dispatch_snapshot(debt_dir: Path) -> str:
             "id": item_id,
             "primary_lane": "revalidate_now",
             "gate_level": gate_level,
-            "command": f"uv run --project projects/omo omo debt revalidate --omo-dir .omo --id {item_id} --reviewed-at <ISO8601> --dispatch-run-ref {run_ref}",
+            "command": f"uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id {item_id} --reviewed-at <ISO8601> --dispatch-run-ref {run_ref}",
         }
 
     owners = [

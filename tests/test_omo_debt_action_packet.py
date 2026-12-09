@@ -69,22 +69,22 @@ def test_build_action_packet_routes_entries_into_primary_lanes() -> None:
     assert [entry["id"] for entry in packet["lanes"]["continue_mitigation"]] == ["MITIGATE"]
     assert [entry["id"] for entry in packet["lanes"]["watch_only"]] == ["WATCH"]
     assert packet["lanes"]["revalidate_now"][0]["command_template"] == (
-        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at <RUN_AT>"
+        "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at <RUN_AT>"
     )
     assert packet["lanes"]["revalidate_now"][0]["shell_command"] == (
-        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     )
     assert packet["lanes"]["revalidate_now"][0]["suggested_command"] == (
-        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id REVALIDATE --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     )
     assert packet["lanes"]["schedule_now"][0]["command_template"] == (
-        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at <NEXT_REVIEW_AT>"
+        "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at <NEXT_REVIEW_AT>"
     )
     assert packet["lanes"]["schedule_now"][0]["shell_command"] == (
-        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
+        "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
     )
     assert packet["lanes"]["schedule_now"][0]["suggested_command"] == (
-        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
+        "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SCHEDULE --next-review-at 2026-06-17T00:00:00Z"
     )
     assert packet["lanes"]["continue_mitigation"][0]["shell_command"] == (
         "manual: continue mitigation with omo-governance"
@@ -122,7 +122,7 @@ def test_build_action_packet_emits_only_runnable_commands() -> None:
     `python3 scripts/omo_debt.py ...`, 而该脚本在 e41a1d7 已被当死模块删除,
     packet 与 8 个测试文件却仍逐字钉住它 —— 按 packet 执行的人拿到的是不可执行
     命令, 而判据面全绿。口径: 非 manual 命令必须以
-    `uv run --project projects/omo omo debt ` 开头 (与 .omo/cron/registry.yaml
+    `uv run --project projects/omo --frozen omo debt ` 开头 (与 .omo/cron/registry.yaml
     的排程调用同形), 且不含 `scripts/` 死路径。
     """
     review_queue = {
@@ -159,4 +159,4 @@ def test_build_action_packet_emits_only_runnable_commands() -> None:
         assert "scripts/" not in cmd, cmd
         if cmd.startswith("manual:"):
             continue
-        assert cmd.startswith("uv run --project projects/omo omo debt "), cmd
+        assert cmd.startswith("uv run --project projects/omo --frozen omo debt "), cmd

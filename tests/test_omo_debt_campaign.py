@@ -19,7 +19,7 @@ def _dispatch_run() -> dict[str, object]:
                         "primary_lane": "revalidate_now",
                         "gate_level": "gate",
                         "reason": "stale_due_item",
-                        "command": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at 2026-06-10T00:00:00Z --dispatch-run-ref .omo/debt/dispatch/runs/2026-06-10T00-00-00Z.yaml",
+                        "command": "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at 2026-06-10T00:00:00Z --dispatch-run-ref .omo/debt/dispatch/runs/2026-06-10T00-00-00Z.yaml",
                     },
                     {
                         "id": "SB_UNTESTED_PKGS",
@@ -28,7 +28,7 @@ def _dispatch_run() -> dict[str, object]:
                         "primary_lane": "revalidate_now",
                         "gate_level": "watchlist",
                         "reason": "stale_due_item",
-                        "command": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_UNTESTED_PKGS --reviewed-at 2026-06-10T00:00:00Z --dispatch-run-ref .omo/debt/dispatch/runs/2026-06-10T00-00-00Z.yaml",
+                        "command": "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_UNTESTED_PKGS --reviewed-at 2026-06-10T00:00:00Z --dispatch-run-ref .omo/debt/dispatch/runs/2026-06-10T00-00-00Z.yaml",
                     },
                 ],
             }
