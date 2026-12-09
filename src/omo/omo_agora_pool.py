@@ -285,6 +285,9 @@ async def _get_agora_pool() -> _AgoraPoolManager | None:
                 "run",
                 "--project",
                 str(agora_project),
+                # --frozen: 用 lock 原样装, 不回写。少了它, agora 的 lock 一旦与
+                # manifest 不一致, 每次起 daemon 都会重解析并改写仓库的 uv.lock。
+                "--frozen",
                 "python",
                 daemon_script,
             ]
