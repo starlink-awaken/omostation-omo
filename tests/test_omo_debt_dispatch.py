@@ -35,9 +35,9 @@ def _owner_routing() -> dict[str, object]:
                         "recommended_action": "revalidate",
                         "reason": "stale_due_item",
                         "priority_flags": ["gate_attention", "escalation_watch"],
-                        "command_template": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at <RUN_AT>",
-                        "shell_command": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)",
-                        "suggested_command": "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)",
+                        "command_template": "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at <RUN_AT>",
+                        "shell_command": "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)",
+                        "suggested_command": "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION --reviewed-at $(date -u +%Y-%m-%dT%H:%M:%SZ)",
                         "next_review_at": "2026-06-07T00:00:00Z",
                         "last_reviewed_at": "2026-06-02T00:00:00Z",
                         "overdue_by": 3,
@@ -52,9 +52,9 @@ def _owner_routing() -> dict[str, object]:
                         "recommended_action": "schedule",
                         "reason": "missing_next_review_at",
                         "priority_flags": [],
-                        "command_template": "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at <NEXT_REVIEW_AT>",
-                        "shell_command": "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at 2026-06-17T00:00:00Z",
-                        "suggested_command": "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at 2026-06-17T00:00:00Z",
+                        "command_template": "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at <NEXT_REVIEW_AT>",
+                        "shell_command": "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at 2026-06-17T00:00:00Z",
+                        "suggested_command": "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at 2026-06-17T00:00:00Z",
                         "next_review_at": None,
                         "last_reviewed_at": "2026-06-02T00:00:00Z",
                         "overdue_by": 0,
@@ -87,7 +87,7 @@ def test_build_dispatch_packet_freezes_commands_and_adds_run_ref() -> None:
     assert packet["latest_run_ref"] == ".omo/debt/dispatch/runs/2026-06-10T00-00-00Z.yaml"
     first_entry = packet["owners"][0]["entries"][0]
     assert first_entry["command"] == (
-        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION "
+        "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION "
         "--reviewed-at 2026-06-10T00:00:00Z "
         "--dispatch-run-ref .omo/debt/dispatch/runs/2026-06-10T00-00-00Z.yaml"
     )
@@ -102,14 +102,14 @@ def test_build_dispatch_packet_uses_shell_command_for_non_revalidate_lanes() -> 
 
     schedule_entry = packet["owners"][0]["entries"][1]
     assert schedule_entry["command"] == (
-        "uv run --project projects/omo omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at 2026-06-17T00:00:00Z"
+        "uv run --project projects/omo --frozen omo debt schedule --omo-dir .omo --id SB_ROOT_CLEANUP --next-review-at 2026-06-17T00:00:00Z"
     )
 
 
 def test_build_dispatch_packet_rejects_missing_or_unresolved_command_metadata() -> None:
     broken = _owner_routing()
     broken["owners"][0]["entries"][0]["command_template"] = (  # type: ignore[reportIndexIssue]
-        "uv run --project projects/omo omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION "
+        "uv run --project projects/omo --frozen omo debt revalidate --omo-dir .omo --id SB_DECOMPOSITION "
         "--reviewed-at <RUN_AT> $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     )
 
