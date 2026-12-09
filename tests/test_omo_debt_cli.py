@@ -212,11 +212,15 @@ def test_debt_schedule_updates_item_state(tmp_path: Path) -> None:
 
 
 def test_debt_register_creates_new_item(tmp_path: Path) -> None:
-    debt_dir = tmp_path / ".omo" / "debt"
+    omo_dir = tmp_path / ".omo"
+    debt_dir = omo_dir / "debt"
     (debt_dir / "items").mkdir(parents=True, exist_ok=True)
     (debt_dir / "dashboard").mkdir(parents=True, exist_ok=True)
     (debt_dir / "reviews").mkdir(parents=True, exist_ok=True)
-    (debt_dir / "registry.yaml").write_text(
+    # register 的写面是 truth 注册表 (omo_debt_lifecycle.py:157); 这里给的是
+    # legacy 兜底面 (omo_debt_registry.py:64) —— load 有兜底, write 没有。
+    (omo_dir / "_truth" / "registry").mkdir(parents=True, exist_ok=True)
+    (omo_dir / "_truth" / "registry" / "debt.yaml").write_text(
         "version: 1\nitems_dir: .omo/debt/items\ndashboard_ref: .omo/debt/dashboard/current.yaml\nreview_pack_ref: .omo/debt/reviews/current.md\nreview_queue_ref: .omo/debt/review-queue/current.yaml\naction_packet_ref: .omo/debt/action-packet/current.yaml\nowner_routing_ref: .omo/debt/owner-routing/current.yaml\ndispatch_ref: .omo/debt/dispatch/current.yaml\ncampaign_ref: .omo/debt/campaign/current.yaml\nreporting_ref: .omo/debt/reporting/current.yaml\nseed_items: []\n",
         encoding="utf-8",
     )
@@ -249,7 +253,7 @@ def test_debt_register_creates_new_item(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     payload = yaml.safe_load((debt_dir / "items" / "NEW_GATE.yaml").read_text(encoding="utf-8"))
-    registry = yaml.safe_load((debt_dir / "registry.yaml").read_text(encoding="utf-8"))
+    registry = yaml.safe_load((omo_dir / "_truth" / "registry" / "debt.yaml").read_text(encoding="utf-8"))
     assert payload["lifecycle_state"] == "identified"
     assert payload["history"][-1]["action"] == "register"
     assert ".omo/debt/items/NEW_GATE.yaml" in registry["seed_items"]
