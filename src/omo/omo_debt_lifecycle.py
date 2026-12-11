@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .omo_debt_metrics import TERMINAL_STATES
 from .omo_debt_registry import DebtItem
 from .omo_io import write_text_atomic
 
@@ -228,9 +229,9 @@ def classify_review_sections(items: tuple[DebtItem, ...]) -> dict[str, list[str]
         actions = [entry["action"] for entry in item.history]
         if "register" in actions:
             sections["newly_registered"].append(item.id)
-        if "close" in actions or item.lifecycle_state == "closed":
+        if "close" in actions or item.lifecycle_state in TERMINAL_STATES:
             sections["closed"].append(item.id)
-        if item.entropy_class in {"pointer", "time"} and item.lifecycle_state != "closed":
+        if item.entropy_class in {"pointer", "time"} and item.lifecycle_state not in TERMINAL_STATES:
             sections["drifted"].append(item.id)
         if "escalate" in actions or item.gate_level == "gate":
             sections["escalated"].append(item.id)
