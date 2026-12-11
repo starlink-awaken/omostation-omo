@@ -175,5 +175,5 @@ def compute_debt_metrics(items: tuple[DebtItem, ...], now: str, repo_root: Path 
         debt_gate_count=len(gate),
         watchlist_item_ids=tuple(watchlist),
         gate_item_ids=tuple(gate),
-        closed_item_ids=tuple(item.id for item in items if item.lifecycle_state == "closed"),
+        closed_item_ids=tuple(item.id for item in items if item.lifecycle_state in TERMINAL_STATES),
     )

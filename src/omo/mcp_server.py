@@ -217,6 +217,7 @@ async def omo_gc() -> str:
 async def omo_debt_list(req: DebtListRequest) -> str:
     """List all debt items with X1/X2/X3 metadata. Filters by status (open/closed) if provided."""
     try:
+        from .omo_debt_metrics import TERMINAL_STATES
         from .omo_debt_registry import load_debt_ledger
 
         omo_path = Path(req.omo_dir)
@@ -227,9 +228,9 @@ async def omo_debt_list(req: DebtListRequest) -> str:
 
         items = []
         for item in ledger.items:
-            if req.status and req.status.lower() == "open" and item.lifecycle_state == "closed":
+            if req.status and req.status.lower() == "open" and item.lifecycle_state in TERMINAL_STATES:
                 continue
-            if req.status and req.status.lower() == "closed" and item.lifecycle_state != "closed":
+            if req.status and req.status.lower() == "closed" and item.lifecycle_state not in TERMINAL_STATES:
                 continue
             items.append(
                 {
