@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from omo.omo_debt_metrics import TERMINAL_STATES, collect_stale_evidence_item_ids
+from omo.omo_debt_metrics import TERMINAL_STATES, collect_stale_evidence_item_ids, compute_debt_metrics
 
 
 def _item(id_, state, *, evidence=True):
@@ -19,6 +19,9 @@ def _item(id_, state, *, evidence=True):
         evidence_refs=[str(ev)] if ev else [],
         mitigation_refs=[],
         last_reviewed_at=None,
+        next_review_at=None,
+        owner="governance-team",
+        gate_level="none",
         weight=1,
         affected_roots=["bin/"],
     )
@@ -79,3 +82,37 @@ def test_stale_collector_still_flags_missing_evidence_refs():
         affected_roots=["bin/"],
     )
     assert collect_stale_evidence_item_ids((item,)) == {"OPEN-NOEV"}
+
+
+def test_closed_item_ids_counts_resolved():
+    """`closed_item_ids` 是「终结态」清单, 不是「closed 这个词」的清单。
+
+    债 DEBT-LIFECYCLE-STATE-DUAL-VOCABULARY: 50 条 legacy `resolved` 同为终结态,
+    只认 `closed` 会让它们从 review pack 的 Closed 段整批消失。
+    """
+    metrics = compute_debt_metrics(
+        (_item("D-RES", "resolved"), _item("D-CLO", "closed"), _item("OPEN", "identified")),
+        now="2026-06-10T00:00:00Z",
+    )
+    assert "D-RES" in metrics.closed_item_ids
+    assert "D-CLO" in metrics.closed_item_ids
+    assert "OPEN" not in metrics.closed_item_ids
+
+
+def test_review_sections_treat_resolved_as_closed():
+    """`classify_review_sections` 同口径: `resolved` 进 closed 段, 不再落 drifted。"""
+    from omo.omo_debt_lifecycle import classify_review_sections
+
+    def _sec(id_, state):
+        return SimpleNamespace(
+            id=id_,
+            lifecycle_state=state,
+            entropy_class="pointer",
+            gate_level="none",
+            history=[{"action": "register"}],
+        )
+
+    sections = classify_review_sections((_sec("D-RES", "resolved"), _sec("OPEN", "identified")))
+    assert "D-RES" in sections["closed"]
+    assert "D-RES" not in sections["drifted"]
+    assert "OPEN" in sections["drifted"]
