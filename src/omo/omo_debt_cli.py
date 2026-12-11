@@ -128,8 +128,13 @@ def cmd_debt_close(
 
     payload["lifecycle_state"] = "closed"
     payload["gate_level"] = "none"
-    payload["closed_at"] = _now_iso()
-    if close_reason:
+    # 终态元数据只补不覆盖: 条目已带 closed_at / close_reason 时保留原值。
+    # resolved 条目的 closed_at 是原始关单日期, 覆盖它即丢历史 (债条目
+    # DEBT-CLOSE-OVERWRITES-RESOLVED-METADATA)。reopen 会 pop closed_at, 故
+    # close -> reopen -> close 不受影响。
+    if "closed_at" not in payload:
+        payload["closed_at"] = _now_iso()
+    if close_reason and "close_reason" not in payload:
         payload["close_reason"] = close_reason
     if resolution_evidence:
         payload["resolution_evidence"] = resolution_evidence
