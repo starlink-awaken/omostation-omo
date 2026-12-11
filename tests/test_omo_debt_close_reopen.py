@@ -180,3 +180,39 @@ def test_yaml_bypass_lint_detects_status_field_bypass(tmp_omo_dir: Path) -> None
     issues = _check_yaml_bypass(tmp_omo_dir)
     r2_issues = [msg for _, msg in issues if "R2" in msg]
     assert r2_issues, f"应报 R2 (status 越权), got: {issues}"
+
+
+def test_close_preserves_existing_terminal_metadata(tmp_omo_dir: Path) -> None:
+    """已终态条目的 closed_at / close_reason 只补不覆盖。
+
+    债条目 DEBT-CLOSE-OVERWRITES-RESOLVED-METADATA: legacy `resolved` 条目的
+    closed_at 是**原始关单日期**, 被 close 覆盖即丢历史; 50 条 resolved 条目
+    都带这个字段。reopen 会 pop closed_at, 故 close -> reopen -> close 不受影响。
+    """
+    yaml_path = tmp_omo_dir / "debt" / "items" / "DEBT-TEST-CLOSE-REOPEN.yaml"
+    data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    data["lifecycle_state"] = "resolved"
+    data["closed_at"] = "2026-09-01T00:00:00Z"
+    data["close_reason"] = "原始关单理由"
+    yaml_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+    rc = _run_omo_debt(tmp_omo_dir, "close", "DEBT-TEST-CLOSE-REOPEN", "actor-preserve")
+    assert rc == 0
+
+    after = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    assert after["lifecycle_state"] == "closed"
+    assert after["closed_at"] == "2026-09-01T00:00:00Z"
+    assert after["close_reason"] == "原始关单理由"
+    assert "close" in [h["action"] for h in after.get("history", [])]
+
+
+def test_close_writes_terminal_metadata_when_absent(tmp_omo_dir: Path) -> None:
+    """反例: 非终态条目没有 closed_at 时仍要写上 —— 修复不能把「补写」一起关掉。"""
+    yaml_path = tmp_omo_dir / "debt" / "items" / "DEBT-TEST-CLOSE-REOPEN.yaml"
+    rc = _run_omo_debt(tmp_omo_dir, "close", "DEBT-TEST-CLOSE-REOPEN", "actor-fresh")
+    assert rc == 0
+
+    after = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    assert after["lifecycle_state"] == "closed"
+    assert after.get("closed_at")
+    assert "close_reason" not in after
