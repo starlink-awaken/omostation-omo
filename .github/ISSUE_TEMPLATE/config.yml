@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Policy
+    url: https://github.com/starlink-awaken/omostation-omo/blob/main/SECURITY.md
+    about: Please review the security policy before reporting vulnerabilities.
+  - name: Contributing
+    url: https://github.com/starlink-awaken/omostation-omo/blob/main/CONTRIBUTING.md
+    about: Read the contribution guidelines.
