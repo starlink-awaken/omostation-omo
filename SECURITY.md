@@ -33,4 +33,4 @@ We aim to acknowledge reports within 5 business days and will work with you to v
 ## Disclosure Policy
 
 - We follow a coordinated disclosure process.
-- Once a fix is released, we will publish a security advisory and update the workspace [`CHANGELOG.md`](../../CHANGELOG.md) with the relevant details.
+- Once a fix is released, we will publish a security advisory and update the workspace [`CHANGELOG.md`](https://github.com/starlink-awaken/omostation/blob/main/CHANGELOG.md) with the relevant details.

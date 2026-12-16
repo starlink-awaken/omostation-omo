@@ -9,7 +9,7 @@ status: active
 
 # OMO Architecture
 
-> Architecture overview for **OMO**. For the full workspace architecture, see [`../../../ARCHITECTURE.md`](../../../ARCHITECTURE.md).
+> Architecture overview for **OMO**. For the full workspace architecture, see [`../../../ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/../ARCHITECTURE.md).
 
 ## Responsibilities
 

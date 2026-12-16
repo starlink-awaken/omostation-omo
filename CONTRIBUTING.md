@@ -66,4 +66,4 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 
 - See [`AGENTS.md`](AGENTS.md) for AI-agent developer rules.
 - See [`CLAUDE.md`](CLAUDE.md) for session startup context.
-- Workspace architecture: [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md)
+- Workspace architecture: [`../../ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/ARCHITECTURE.md)

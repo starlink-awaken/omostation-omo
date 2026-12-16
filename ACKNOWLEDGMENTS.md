@@ -14,7 +14,7 @@ We thank everyone who has contributed to `omo` through issues, pull requests, do
 This project builds on ideas and tools from the open-source community. Notable influences include:
 
 - The [omostation workspace](https://github.com/starlink-awaken/omostation) community.
-- Open-source tools referenced in [`pyproject.toml`](pyproject.toml) / [`package.json`](package.json).
+- Open-source tools referenced in [`pyproject.toml`](pyproject.toml) / [`package.json`](pyproject.toml).
 
 ## Individual Contributors
 
