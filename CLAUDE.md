@@ -18,8 +18,8 @@ status: active
 1. [`AGENTS.md`](AGENTS.md)
 2. [`README.md`](README.md) when present
 3. The source files and tests directly related to the task
-4. Workspace context in [`../../CLAUDE.md`](https://github.com/starlink-awaken/omostation/blob/main/CLAUDE.md) when the task crosses project boundaries
-5. System index in [`../../docs/SYSTEM-INDEX.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/SYSTEM-INDEX.md) for workspace navigation
+4. Workspace context in [`https://github.com/starlink-awaken/omostation/blob/main/CLAUDE.md`](https://github.com/starlink-awaken/omostation/blob/main/CLAUDE.md) when the task crosses project boundaries
+5. System index in [`https://github.com/starlink-awaken/omostation/blob/main/docs/SYSTEM-INDEX.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/SYSTEM-INDEX.md) for workspace navigation
 
 ## Project Role
 
@@ -40,7 +40,7 @@ uv run python -m omo.cli lint direct-omo-io
 
 ## Safe Editing Rules
 
-- `不要直接写 ../../.omo/，状态变更走 OMO CLI/MCP/broker。`
+- `不要直接写 https://github.com/starlink-awaken/omostation/blob/main/.omo/，状态变更走 OMO CLI/MCP/broker。`
 - `新增治理写面必须同时有 runtime 实现、truth registry、lint/CI 门禁。`
 - `CLI/MCP 工具数量以代码和 docs/project-registry.yaml 为准。`
 
@@ -52,7 +52,7 @@ uv run python -m omo.cli lint direct-omo-io
 
 ```bash
 git status --short
-uv run --with "pyyaml" python "../../bin/ssot/doc-ssot-lint.py" --json
+uv run --with "pyyaml" python "https://github.com/starlink-awaken/omostation/blob/main/bin/ssot/doc-ssot-lint.py" --json
 ```
 
 Report the checks you actually ran and any pre-existing dirty state that remains.

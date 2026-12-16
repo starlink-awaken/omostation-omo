@@ -38,9 +38,9 @@ This directory collects project-level documentation for **OMO**.
 
 ## Workspace Context
 
-- Workspace architecture: [`../../../ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/../ARCHITECTURE.md)
-- Project metadata SSOT: [`../../../docs/project-registry.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../docs/project-registry.yaml)
-- Layer placement: [`../../../LAYER-INDEX.md`](https://github.com/starlink-awaken/omostation/blob/main/../LAYER-INDEX.md)
+- Workspace architecture: [`https://github.com/starlink-awaken/omostation/blob/main/ARCHITECTURE.md`](https://github.com/starlink-awaken/omostation/blob/main/../ARCHITECTURE.md)
+- Project metadata SSOT: [`https://github.com/starlink-awaken/omostation/blob/main/docs/project-registry.yaml`](https://github.com/starlink-awaken/omostation/blob/main/../docs/project-registry.yaml)
+- Layer placement: [`https://github.com/starlink-awaken/omostation/blob/main/LAYER-INDEX.md`](https://github.com/starlink-awaken/omostation/blob/main/../LAYER-INDEX.md)
 
 ## SSOT Rules
 

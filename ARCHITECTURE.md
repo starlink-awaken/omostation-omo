@@ -15,7 +15,7 @@ status: active
 > **Health**: See local CI and governance audit outputs
 > **SSOT**: 运行时健康、测试通过率、CLI/MCP 子命令规模以本项目 CI、治理审计和 workspace governance SSOT 为准
 >
-> 系统全景参见：[`../../docs/PANORAMA.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/PANORAMA.md)
+> 系统全景参见：[`https://github.com/starlink-awaken/omostation/blob/main/docs/PANORAMA.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/PANORAMA.md)
 
 ---
 
@@ -84,4 +84,4 @@ cd projects/omo && uv run pytest tests/ -q
 
 ## 架构概览
 
-参见工作区架构概览图：[`../../docs/ARCHITECTURE-DIAGRAM.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-DIAGRAM.md)
+参见工作区架构概览图：[`https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-DIAGRAM.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-DIAGRAM.md)

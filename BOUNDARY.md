@@ -55,4 +55,4 @@ status: active
 
 ## 架构演进与项目边界索引
 
-参见工作区架构演进与项目边界：[`../../docs/ARCHITECTURE-EVOLUTION.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-EVOLUTION.md)
+参见工作区架构演进与项目边界：[`https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-EVOLUTION.md`](https://github.com/starlink-awaken/omostation/blob/main/docs/ARCHITECTURE-EVOLUTION.md)
