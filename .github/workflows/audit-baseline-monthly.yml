@@ -2,6 +2,9 @@ name: audit-baseline-monthly
 # Round 28 P0: §12.5.1 步骤 2 实质化 — omo 仓每月 1 号 refresh baseline
 # 之前 baseline-init 是手动操作 (Round 13 P0 设计), cron 让 X2 保鲜自动化.
 
+permissions:
+  contents: read
+
 on:
   schedule:
     # 每月 1 号 00:00 UTC (与 §12.5.1 设计稿一致)

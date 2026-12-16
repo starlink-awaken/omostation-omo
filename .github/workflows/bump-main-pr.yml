@@ -1,5 +1,8 @@
 name: Submodule Bump Main PR
 
+permissions:
+  contents: read
+
 on:
   release:
     types: [published]
