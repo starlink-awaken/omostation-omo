@@ -35,6 +35,9 @@ uv sync
 
 Requires Python 3.13+ (see `pyproject.toml`).
 
+
+> 📖 **上手**：[`docs/GUIDE.md`](docs/GUIDE.md) · ▶️ **可运行示例**：[`examples/`](examples/)
+
 ## Quick Start
 
     ```bash
