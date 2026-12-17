@@ -14,6 +14,7 @@ This directory collects project-level documentation for **OMO**.
 
 ## Document Map
 
+- [GUIDE.md](GUIDE.md) — 引导与使用手册（安装 / 快速开始 / 示例）
 - [`../README.md`](../README.md) — Project overview and quick start
 - [`ARCHITECTURE.md`](../ARCHITECTURE.md) — Architecture overview
 - [`API.md`](API.md) — API / command-line / usage reference
