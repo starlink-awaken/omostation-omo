@@ -131,6 +131,9 @@ SUBCMDS = frozenset(
         "mandate-grant",
         "mandate-revoke",
         "mandate-admit",
+        "episode-create",
+        "episode-bind",
+        "episode-status",
         "snapshot",
     }
 )
@@ -414,6 +417,49 @@ def _build_subcommand_parser() -> argparse.ArgumentParser:
     pma.add_argument("--budget-unit", required=True, help="Budget unit (e.g. call)")
     pma.add_argument("--disclosure-policy", required=True, help="Disclosure policy (disclosure:...)")
     _add_local_flags(pma)
+
+    # Task-level Episode decision/bind/status.  Local only; no --agora.
+    pep = sub.add_parser(
+        "episode-create",
+        help="Create one Task-level Episode.Decision.v1 (local only)",
+    )
+    pep.add_argument("--task-id", required=True, help="Active task id")
+    pep.add_argument("--principal-id", required=True, help="Principal id (principal:...)")
+    pep.add_argument("--role-context-id", required=True, help="Role context id (role:...)")
+    pep.add_argument("--responsibility-id", required=True, help="Responsibility id (responsibility:...)")
+    pep.add_argument("--executor-id", required=True, help="Executor id (agent:...)")
+    pep.add_argument("--request-id", required=True, help="Request id used in the deterministic episode id")
+    pep.add_argument("--run-id", default=None, help="Optional run id")
+    pep.add_argument("--episode-id", default=None, help="Optional explicit episode id")
+    pep.add_argument("--backend-label", default=None, help="Optional backend label (pi/oh-my-pi require --worker-id)")
+    pep.add_argument("--worker-id", default=None, help="Optional admitted worker id for backend mapping")
+    pep.add_argument("--transport", default="cli_prompt", help="Worker transport for admission validation")
+    pep.add_argument("--purpose", default="Task-level Episode", help="Episode purpose")
+    pep.add_argument("--implementer-id", default=None, help="Implementer id for episode provenance (default: executor-id)")
+    pep.add_argument("--source-ref", default=None, help="Source reference for episode provenance (default: task:<task-id>)")
+    pep.add_argument("--omo-dir", default=None, help="OMO directory (default: discover from cwd)")
+    _add_local_flags(pep)
+
+    pem = sub.add_parser(
+        "episode-bind",
+        help="Bind an active mandate to one Episode.Decision.v1 (local only)",
+    )
+    pem.add_argument("--episode-id", required=True, help="Episode id")
+    pem.add_argument("--mandate-id", required=True, help="Mandate id (mandate:...)")
+    pem.add_argument("--principal-id", required=True, help="Principal id (principal:...)")
+    pem.add_argument("--omo-dir", default=None, help="OMO directory (default: discover from cwd)")
+    _add_local_flags(pem)
+
+    pes = sub.add_parser(
+        "episode-status",
+        help="Show one Episode decision/bindings and verify the ledger chain (local only)",
+    )
+    pes.add_argument("--episode-id", required=True, help="Episode id")
+    pes.add_argument("--verify", action="store_true", help="Verify non-implementer acceptance evidence")
+    pes.add_argument("--verifier-id", default=None, help="Independent verifier id (required with --verify)")
+    pes.add_argument("--evidence-ref", action="append", default=[], help="Evidence reference (repeatable; required with --verify)")
+    pes.add_argument("--omo-dir", default=None, help="OMO directory (default: discover from cwd)")
+    _add_local_flags(pes)
 
     # ADR-0456 B4b batch 1 — state snapshot.  Deliberately no --db: this command
     # operates on two paths, and letting --db silently supply the default
@@ -752,6 +798,18 @@ def _subcommand_main(argv: list[str]) -> int:
             from .omo_ledger_mandates import _cmd_mandate_admit
 
             return _cmd_mandate_admit(surface, params, is_json)
+        elif subcmd == "episode-create":
+            from .omo_episode import _cmd_episode_create
+
+            return _cmd_episode_create(surface, params, is_json)
+        elif subcmd == "episode-bind":
+            from .omo_episode import _cmd_episode_bind
+
+            return _cmd_episode_bind(surface, params, is_json)
+        elif subcmd == "episode-status":
+            from .omo_episode import _cmd_episode_status
+
+            return _cmd_episode_status(surface, params, is_json)
         else:
             _emit_error(
                 {
