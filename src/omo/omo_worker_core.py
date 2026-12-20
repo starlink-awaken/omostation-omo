@@ -376,7 +376,8 @@ def _append_unique(items: list[str], values: list[str]) -> list[str]:
 
 
 def _omo_path(root: Path, omo_dir: str | Path = ".omo") -> Path:
-    return root / Path(omo_dir)
+    path = Path(omo_dir)
+    return path if path.is_absolute() else root / path
 
 
 def _build_launch_argv(

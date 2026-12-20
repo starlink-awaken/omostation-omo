@@ -16,7 +16,9 @@ from .omo_worker_core import (
 
 
 def collect_worker_status(root: Path, omo_dir: str | Path = ".omo") -> dict[str, Any]:
-    active_dir = _omo_path(root, omo_dir) / "tasks" / "active"
+    omo_path = _omo_path(root, omo_dir)
+    active_dir = omo_path / "tasks" / "active"
+    dispatch_root = omo_path.parent
     runs: list[dict[str, Any]] = []
 
     for task_file in sorted(active_dir.glob("*.yaml")):
@@ -25,7 +27,8 @@ def collect_worker_status(root: Path, omo_dir: str | Path = ".omo") -> dict[str,
         if not run_ref:
             continue
 
-        dispatch_path = root / run_ref
+        run_path = Path(run_ref)
+        dispatch_path = run_path if run_path.is_absolute() else dispatch_root / run_path
         if not dispatch_path.exists():
             continue
 
@@ -57,12 +60,17 @@ def update_dispatch_checkpoint(
     now: str | None = None,
     omo_dir: str | Path = ".omo",
 ) -> dict[str, Any]:
-    dispatch_path = _find_dispatch_file(_omo_path(root, omo_dir) / "workers" / "runs", dispatch_id)
+    omo_path = _omo_path(root, omo_dir)
+    dispatch_root = omo_path.parent
+    dispatch_path = _find_dispatch_file(omo_path / "workers" / "runs", dispatch_id)
     dispatch = _load_yaml(dispatch_path)
-    checkpoint_ref = dispatch.get("execution", {}).get("checkpoint_refs", [None])[-1]
+    checkpoint_refs = dispatch.get("execution", {}).get("checkpoint_refs", [])
+    checkpoint_ref = checkpoint_refs[-1] if checkpoint_refs else None
     if not checkpoint_ref:
         raise ValueError(f"dispatch {dispatch_id} has no checkpoint ref")
 
+    checkpoint_path = Path(checkpoint_ref)
+    checkpoint_path = checkpoint_path if checkpoint_path.is_absolute() else dispatch_root / checkpoint_path
     timestamp = now or _utc_now()
     changed_file_lines = [f"- `{path}`" for path in changed_files] or ["- None"]
     checkpoint_lines = [
@@ -81,7 +89,7 @@ def update_dispatch_checkpoint(
         note,
         "",
     ]
-    write_text_atomic(root / checkpoint_ref, "\n".join(checkpoint_lines))
+    write_text_atomic(checkpoint_path, "\n".join(checkpoint_lines))
 
     dispatch["dispatch_state"] = "checkpointed"
     dispatch["lease"]["last_checkpoint_at"] = timestamp
@@ -103,7 +111,13 @@ def scan_runtime_watchdog(root: Path, now: str | None = None, omo_dir: str | Pat
         )
         age_seconds = int((current_time - last_seen).total_seconds()) if last_seen else None
         health = "healthy"
-        if age_seconds is not None:
+        health_reason = None
+        if age_seconds is None and run.get("dispatch_state") in {"dispatched", "active", "checkpointed"}:
+            # A live-looking dispatch without either heartbeat is not evidence of
+            # health. Keep it non-reclaiming until a native owner reconciles it.
+            health = "warning"
+            health_reason = "missing_lease_timestamp"
+        elif age_seconds is not None:
             if age_seconds >= lease.get("reclaim_after_seconds", 0):
                 health = "reclaim_due"
             elif age_seconds >= lease.get("lease_expired_after_seconds", 0):
@@ -116,6 +130,7 @@ def scan_runtime_watchdog(root: Path, now: str | None = None, omo_dir: str | Pat
                 **run,
                 "age_seconds": age_seconds,
                 "health": health,
+                "health_reason": health_reason,
             }
         )
 

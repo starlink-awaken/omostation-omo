@@ -111,6 +111,14 @@ def _bridge_dispatch_to_mesh(
         )
 
 
+
+
+def _display_path(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
 def dispatch_task(
     root: Path,
     task_id: str,
@@ -278,7 +286,7 @@ def dispatch_task(
         if no_worker_writes
         else [
             *(f"- You may write to `{path}`" for path in allowed_paths),
-            f"- You may write to `{task_file.relative_to(root)}`",
+            f"- You may write to `{_display_path(task_file, root)}`",
             f"- You may write to `{review_path}`",
         ]
     )
@@ -314,7 +322,7 @@ def dispatch_task(
             "",
             "## Task SSOT",
             "",
-            f"- Task YAML: `{task_file.relative_to(root)}`",
+            f"- Task YAML: `{_display_path(task_file, root)}`",
             *(f"- Source doc: `{doc}`" for doc in source_docs),
             "",
             "## Constraints",
@@ -362,10 +370,10 @@ def dispatch_task(
             str(reclaim_path),
         ],
         "objective": task.get("title", task_id),
-        "task_yaml": str(task_file.relative_to(root)),
+        "task_yaml": str(_display_path(task_file, root)),
         "inputs": {
             "source_docs": source_docs,
-            "required_context": [str(task_file.relative_to(root))],
+            "required_context": [str(_display_path(task_file, root))],
             "prior_evidence": list(prior_evidence or []),
             "workflow_mesh": workflow_packet or {},
         },
@@ -434,7 +442,7 @@ def dispatch_task(
             "last_material_write_at": None,
         },
         "inputs": {
-            "task_yaml": str(task_file.relative_to(root)),
+            "task_yaml": str(_display_path(task_file, root)),
             "envelope_file": str(envelope_path),
             "prompt_file": str(prompt_path),
             "source_docs": source_docs,
@@ -904,11 +912,34 @@ def reclaim_task(
     if not run_ref:
         raise ValueError(f"Task has no active run to reclaim: {task_id}")
 
-    prior_dispatch_path = root / run_ref
+    # Reclaim is a lifecycle write. Require the read-only watchdog to have
+    # observed an actual expired lease before touching the old dispatch or
+    # creating a successor. Missing heartbeat data is only a warning and must
+    # be reconciled by the native owner first.
+    from .omo_worker_status import scan_runtime_watchdog
+
+    watchdog = scan_runtime_watchdog(root, now=_utc_now(), omo_dir=omo_dir)
+    matching = next((run for run in watchdog["runs"] if run.get("task_id") == task_id), None)
+    if matching is None:
+        raise ValueError(f"Task has no observable active dispatch to reclaim: {task_id}")
+    if matching.get("health") != "reclaim_due":
+        raise ValueError(
+            "Reclaim requires watchdog health=reclaim_due; "
+            f"task={task_id} health={matching.get('health')} "
+            f"reason={matching.get('health_reason')}"
+        )
+
+    dispatch_root = _omo_path(root, omo_dir).parent
+    run_path = Path(run_ref)
+    prior_dispatch_path = run_path if run_path.is_absolute() else dispatch_root / run_path
     prior_dispatch = _load_yaml(prior_dispatch_path)
     checkpoint_refs = list(prior_dispatch.get("execution", {}).get("checkpoint_refs", []))
     reclaim_ref = prior_dispatch.get("reclaim", {}).get("note_ref")
-    reclaim_note_path = root / reclaim_ref if reclaim_ref else None
+    if reclaim_ref:
+        reclaim_path = Path(reclaim_ref)
+        reclaim_note_path = reclaim_path if reclaim_path.is_absolute() else dispatch_root / reclaim_path
+    else:
+        reclaim_note_path = None
 
     if reclaim_note_path is not None:
         write_text_atomic(
@@ -973,6 +1004,7 @@ def reclaim_task(
 def yield_task(root: Path, task_id: str, reason: str, omo_dir: str | Path = ".omo") -> int:
     """[C2G v2] Agent Autonomous Yielding Mechanism"""
     omo_path = _omo_path(root, omo_dir)
+    dispatch_root = omo_path.parent
     active_dir = omo_path / "tasks" / "active"
     task_file = _find_task_file(active_dir, task_id)
     if not task_file:
@@ -981,7 +1013,8 @@ def yield_task(root: Path, task_id: str, reason: str, omo_dir: str | Path = ".om
     task = _load_yaml(task_file)
     run_ref = task.get("run_ref")
     if run_ref:
-        dispatch_path = root / run_ref
+        run_path = Path(run_ref)
+        dispatch_path = run_path if run_path.is_absolute() else dispatch_root / run_path
         if dispatch_path.exists():
             dispatch = _load_yaml(dispatch_path)
             dispatch["dispatch_state"] = "yielded"

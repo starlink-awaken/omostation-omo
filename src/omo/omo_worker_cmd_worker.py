@@ -84,6 +84,13 @@ def _print_worker_admission_eval(root: Path, envelope_ref: str, matrix_ref: str 
         Path(envelope_ref),
         matrix_ref=Path(matrix_ref) if matrix_ref else None,
     )
+    if result.get("error_code"):
+        missing = ",".join(result.get("missing_context_fields", [])) or "none"
+        print(
+            f"decision={result['decision']} approval_required={result['approval_required']} "
+            f"error={result['error_code']} missing_context={missing}"
+        )
+        return 2
     print(
         f"action={result['action']} membership={result['membership_ref']} "
         f"decision={result['decision']} approval_required={result['approval_required']}"
