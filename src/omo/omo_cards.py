@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -14,13 +15,21 @@ from datetime import datetime, timezone
 
 try:
     from datetime import UTC
-except ImportError:
-    UTC = UTC
+except ImportError:  # Python < 3.11
+    UTC = timezone.utc  # noqa: UP017
 from pathlib import Path
 
-from .omo_paths import OMO_ROOT, code_root
+from .omo_paths import OMO_ROOT, code_root, state_root
 
-DB_PATH = Path(__file__).resolve().parents[4] / "data" / "cards" / "cards.db"
+CARDS_DB_ENV = "OMO_CARDS_DB"
+
+
+def cards_db_path() -> Path:
+    """Resolve the CARDS database at call time under the runtime state root."""
+    declared = os.environ.get(CARDS_DB_ENV)
+    if declared:
+        return Path(declared).expanduser().absolute()
+    return state_root() / "data" / "cards" / "cards.db"
 
 
 def _get_cockpit_dir() -> Path:
@@ -103,8 +112,9 @@ def _now() -> str:
 
 
 def _get_db() -> sqlite3.Connection:
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH))
+    db_path = cards_db_path()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -159,7 +169,7 @@ def cmd_init(args=None):
     """Initialize (or re-initialize) the database."""
     conn = _get_db()
     conn.close()
-    print(f"✅ CARDS database initialized at {DB_PATH}")
+    print(f"✅ CARDS database initialized at {cards_db_path()}")
 
 
 def cmd_create(args):
@@ -505,7 +515,7 @@ def cmd_search(args):
 def cmd_generate(args=None):
     """Generate Markdown views from SQLite DB for Obsidian browsing."""
     conn = _get_db()
-    # Resolve output dir: if --output given, use it; else derive from DB_PATH
+    # Resolve output dir: if --output given, use it; else derive from the resolved CARDS database path
     if args and hasattr(args, "output") and args.output:
         output_dir = Path(args.output)
     else:
@@ -758,7 +768,7 @@ def cmd_generate_views(args=None):
     ssot_items = []
     # Check each SSOT location
     checks = [
-        ("CARDS DB", "SQLite", DB_PATH, DB_PATH.exists()),
+        ("CARDS DB", "SQLite", cards_db_path(), cards_db_path().exists()),
         (
             "OMO 治理",
             "YAML",
