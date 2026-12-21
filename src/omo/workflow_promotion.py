@@ -68,7 +68,12 @@ def _task_file(root: Path, task_id: str, omo_dir: str | Path) -> Path:
         char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-" for char in task_id
     ):
         raise WorkflowPromotionError("invalid task id")
-    path = root / Path(omo_dir) / "tasks" / "planned" / f"{task_id}.yaml"
+    tasks_dir = root / Path(omo_dir) / "tasks"
+    planned_path = tasks_dir / "planned" / f"{task_id}.yaml"
+    active_path = tasks_dir / "active" / f"{task_id}.yaml"
+    # Planned tasks remain the canonical request source. An already-promoted
+    # active task is a valid successor for the same read-only request path.
+    path = planned_path if planned_path.is_file() else active_path
     if not path.is_file():
         raise WorkflowPromotionError(f"planned task not found: {task_id}")
     errors = validate_task_file(path)

@@ -33,7 +33,13 @@ from .workflow_dispatch_helpers import (
     _validated_request_identity,
     renew_admission,
 )
-from .workflow_mesh import EXACT_REQUEST_DISCRIMINATOR, WorkflowMeshStore, new_workflow_event
+from .workflow_mesh import (
+    _AGENT_WORKFLOW_IDENTITY_FIELDS,
+    EXACT_POLICY_SCHEMA_VERSION,
+    EXACT_REQUEST_DISCRIMINATOR,
+    WorkflowMeshStore,
+    new_workflow_event,
+)
 
 _AGENT_WORKFLOW_BINDING_FIELDS = (
     "correlation_id",
@@ -46,6 +52,87 @@ _AGENT_WORKFLOW_BINDING_FIELDS = (
     "delivery_attempt_id",
 )
 _SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _validated_exact_dispatch_identity(
+    request_identity: Mapping[str, Any],
+    *,
+    legacy_identity: Mapping[str, Any],
+    workflow_run_id: str,
+    required_capabilities: list[str],
+) -> tuple[dict[str, Any], list[str]]:
+    """Validate the exact Mesh identity carried by a legacy packet wrapper.
+
+    The worker bridge still needs ``task_ref`` and ``instruction_binding`` for
+    its packet-facing transport contract.  Mesh exact identity intentionally
+    excludes those presentation fields, so the adapter accepts them in an
+    outer wrapper and persists only the canonical exact identity in the Mesh.
+    """
+    expected_wrapper = {
+        "bet_id",
+        "packet_id",
+        "packet_hash",
+        "task_ref",
+        "instruction_binding",
+        "exact_request_discriminator",
+        "exact_request_identity",
+        "source_receipts",
+    }
+    if set(request_identity) != expected_wrapper:
+        raise WorkflowDispatchError("exact request identity wrapper is incomplete")
+    if request_identity.get("exact_request_discriminator") != EXACT_REQUEST_DISCRIMINATOR:
+        raise WorkflowDispatchError("exact request discriminator is invalid")
+    exact = request_identity.get("exact_request_identity")
+    if not isinstance(exact, Mapping) or set(exact) != _AGENT_WORKFLOW_IDENTITY_FIELDS:
+        raise WorkflowDispatchError("exact request identity shape is invalid")
+    exact_identity = dict(exact)
+    if (
+        exact_identity.get("workflow_run_id") != workflow_run_id
+        or exact_identity.get("correlation_id") != workflow_run_id
+        or exact_identity.get("packet_id") != legacy_identity.get("packet_id")
+        or exact_identity.get("packet_hash") != legacy_identity.get("packet_hash")
+        or exact_identity.get("bet_id") != legacy_identity.get("bet_id")
+        or not isinstance(exact_identity.get("workflow_id"), str)
+        or not exact_identity["workflow_id"]
+    ):
+        raise WorkflowDispatchError("exact request delivery identity does not match packet")
+    for field in ("assignment_id", "dispatch_id", "actor_id", "delivery_attempt_id"):
+        if not isinstance(exact_identity.get(field), str) or not exact_identity[field].strip():
+            raise WorkflowDispatchError(f"exact request identity {field} is invalid")
+    if not isinstance(exact_identity.get("packet_id"), str) or not exact_identity["packet_id"].startswith("WP-"):
+        raise WorkflowDispatchError("exact request identity packet_id is invalid")
+    if not isinstance(exact_identity.get("packet_hash"), str) or _SHA256_REF_RE.fullmatch(exact_identity["packet_hash"]) is None:
+        raise WorkflowDispatchError("exact request identity packet_hash is invalid")
+    try:
+        canonical_requirements = validate_capability_requirements(exact_identity.get("capability_requirements"))
+    except OrchestrationContractError as exc:
+        raise WorkflowDispatchError("exact request capability requirements are invalid") from exc
+    if canonical_requirements != exact_identity.get("capability_requirements"):
+        raise WorkflowDispatchError("exact request capability requirements are not canonical")
+    expected_requirements_digest = "sha256:" + hashlib.sha256(_canonical(canonical_requirements)).hexdigest()
+    if exact_identity.get("capability_requirements_digest") != expected_requirements_digest:
+        raise WorkflowDispatchError("exact request capability requirements digest mismatch")
+    required_ids = [str(item) for item in required_capabilities]
+    exact_ids = [str(item.get("capability_id")) for item in canonical_requirements]
+    if required_ids != exact_ids:
+        raise WorkflowDispatchError("exact request capability requirements do not match admission")
+    receipts = request_identity.get("source_receipts")
+    if not isinstance(receipts, list) or len(receipts) != len(canonical_requirements):
+        raise WorkflowDispatchError("exact request source receipts are invalid")
+    receipt_digests: list[str] = []
+    for requirement, receipt in zip(canonical_requirements, receipts):
+        if (
+            not isinstance(receipt, Mapping)
+            or set(receipt) != {"capability_id", "source_digest", "receipt_digest"}
+            or receipt.get("capability_id") != requirement["capability_id"]
+            or not isinstance(receipt.get("source_digest"), str)
+            or _SHA256_REF_RE.fullmatch(receipt["source_digest"]) is None
+            or not isinstance(receipt.get("receipt_digest"), str)
+            or _SHA256_REF_RE.fullmatch(receipt["receipt_digest"]) is None
+        ):
+            raise WorkflowDispatchError("exact request source receipt binding is invalid")
+        receipt_digests.append(receipt["receipt_digest"])
+    return exact_identity, receipt_digests
 
 
 def _parse_health(health: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -249,6 +336,8 @@ def admit_agent_workflow_start(
         "bet_id": request_identity["bet_id"],
         "workflow_id": workflow_id,
         "workflow_run_id": run_id,
+        "policy_schema_version": EXACT_POLICY_SCHEMA_VERSION,
+        "backend": "agent-workflow",
         "packet_id": packet_id,
         "packet_hash": packet_hash,
         "capability_requirements": requirements,
@@ -701,8 +790,22 @@ def admit_workflow(
     if validation_errors:
         raise WorkflowDispatchError("; ".join(validation_errors))
     task = load_yaml(task_file)
+    issued_at = now or datetime.now(UTC).replace(microsecond=0).isoformat()
+    run_id = workflow_run_id or f"mesh-{task_id.lower()}-{uuid4().hex[:12]}"
+    trace = trace_id or run_id
+    exact_identity: dict[str, Any] | None = None
+    source_receipt_digests: list[str] = []
+    packet_identity = request_identity
+    if isinstance(request_identity, Mapping) and "exact_request_identity" in request_identity:
+        required_packet_fields = {"bet_id", "packet_id", "packet_hash", "task_ref", "instruction_binding"}
+        if not required_packet_fields.issubset(request_identity):
+            raise WorkflowDispatchError("exact request identity wrapper is incomplete")
+        packet_identity = {
+            key: request_identity[key]
+            for key in ("bet_id", "packet_id", "packet_hash", "task_ref", "instruction_binding")
+        }
     identity = _validated_request_identity(
-        request_identity,
+        packet_identity,
         task_id=task_id,
         task_file=task_file,
         root=root,
@@ -720,10 +823,153 @@ def admit_workflow(
         raise WorkflowDispatchError("requested budget must be non-negative")
     if remaining_budget is not None and requested_budget > remaining_budget:
         raise WorkflowDispatchError("insufficient execution budget")
+    if isinstance(request_identity, Mapping) and "exact_request_identity" in request_identity:
+        exact_identity, source_receipt_digests = _validated_exact_dispatch_identity(
+            request_identity,
+            legacy_identity=identity,
+            workflow_run_id=run_id,
+            required_capabilities=list(dict.fromkeys(required_capabilities)),
+        )
+        if requested_budget != 0:
+            raise WorkflowDispatchError("exact request budget must be zero")
 
-    issued_at = now or datetime.now(UTC).replace(microsecond=0).isoformat()
-    run_id = workflow_run_id or f"mesh-{task_id.lower()}-{uuid4().hex[:12]}"
-    trace = trace_id or run_id
+        exact_policy = {
+            "exact_request_discriminator": EXACT_REQUEST_DISCRIMINATOR,
+            "bet_id": exact_identity["bet_id"],
+            "workflow_id": exact_identity["workflow_id"],
+            "workflow_run_id": run_id,
+            "policy_schema_version": EXACT_POLICY_SCHEMA_VERSION,
+            "backend": backend,
+            "packet_id": exact_identity["packet_id"],
+            "packet_hash": exact_identity["packet_hash"],
+            "capability_requirements": exact_identity["capability_requirements"],
+            "capability_requirements_digest": exact_identity["capability_requirements_digest"],
+            "actor_id": exact_identity["actor_id"],
+            "delivery_attempt_id": exact_identity["delivery_attempt_id"],
+            "source_receipt_digests": source_receipt_digests,
+            "requested_budget": 0.0,
+        }
+        expires_at = (datetime.fromisoformat(issued_at) + timedelta(seconds=ttl_seconds)).isoformat()
+        grant = {
+            "admission_id": f"admit-{uuid4().hex}",
+            "status": "admitted",
+            "workflow_run_id": run_id,
+            "trace_id": trace,
+            "backend": backend,
+            "exact_request_discriminator": EXACT_REQUEST_DISCRIMINATOR,
+            "bet_id": exact_identity["bet_id"],
+            "workflow_id": exact_identity["workflow_id"],
+            "step_run_ids": [f"{run_id}:execute"],
+            "capabilities": [item["capability_id"] for item in exact_identity["capability_requirements"]],
+            "policy_digest": hashlib.sha256(_canonical(exact_policy)).hexdigest(),
+            "issued_at": issued_at,
+            "expires_at": expires_at,
+            "request_identity": exact_identity,
+        }
+        grant["proof"] = _proof(grant)
+        store = WorkflowMeshStore(omo)
+        prior = store.snapshot(run_id)
+        if prior.get("state") != "unknown":
+            prior_admission = prior.get("admission")
+            prior_policy_digest = (
+                prior_admission.get("policy_digest")
+                if isinstance(prior_admission, Mapping)
+                else None
+            )
+            if (
+                prior.get("state") == "admitted"
+                and prior.get("exact_request_identity") == exact_identity
+                and prior_policy_digest == grant["policy_digest"]
+            ):
+                return {
+                    "status": "deduplicated",
+                    "dispatch_state": "admitted",
+                    "workflow_run_id": run_id,
+                    "trace_id": trace,
+                    "task_id": task_id,
+                    "backend": backend,
+                    "admission": prior.get("admission"),
+                    "approval": approval,
+                    "capability_health": health,
+                    "scene_binding": dict(scene_binding) if scene_binding is not None else None,
+                    "request_identity": identity,
+                    "exact_request_identity": exact_identity,
+                }
+            if (
+                prior.get("state") == "admitted"
+                and prior.get("exact_request_identity") == exact_identity
+                and prior_policy_digest != grant["policy_digest"]
+            ):
+                raise WorkflowDispatchError("workflow run already exists with a conflicting policy")
+            raise WorkflowDispatchError("workflow run already exists with a conflicting state")
+        store.append(
+            new_workflow_event(
+                "WorkflowRequested",
+                run_id,
+                trace_id=trace,
+                producer="omo.workflow_dispatch",
+                idempotency_key=f"{run_id}:requested",
+                payload={
+                    "task_id": task_id,
+                    "backend": backend,
+                    "required_capabilities": grant["capabilities"],
+                    "approval": approval,
+                    "health": health,
+                    "requested_budget": requested_budget,
+                    "exact_request_discriminator": EXACT_REQUEST_DISCRIMINATOR,
+                    "bet_id": exact_identity["bet_id"],
+                    "workflow_id": exact_identity["workflow_id"],
+                    "request_identity": exact_identity,
+                    "task_ref": identity["task_ref"],
+                    "instruction_binding": identity["instruction_binding"],
+                },
+                scene_binding=scene_binding,
+            )
+        )
+        admitted = store.append(
+            new_workflow_event(
+                "WorkflowAdmitted",
+                run_id,
+                trace_id=trace,
+                producer="omo.workflow_dispatch",
+                idempotency_key=f"{run_id}:admitted",
+                payload={
+                    "admission": grant,
+                    **grant,
+                    "task_id": task_id,
+                    "backend": backend,
+                    "required_capabilities": grant["capabilities"],
+                    "capability_health": health,
+                    "requested_budget": requested_budget,
+                    "exact_request_discriminator": EXACT_REQUEST_DISCRIMINATOR,
+                    "bet_id": exact_identity["bet_id"],
+                    "workflow_id": exact_identity["workflow_id"],
+                    "policy": exact_policy,
+                    "policy_digest": grant["policy_digest"],
+                    "proof": grant["proof"],
+                    "request_identity": exact_identity,
+                    "external_side_effects": "disabled",
+                },
+            )
+        )
+        return {
+            "workflow_run_id": run_id,
+            "trace_id": trace,
+            "task_id": task_id,
+            "backend": backend,
+            "admission": grant,
+            "approval": approval,
+            "capability_health": health,
+            "scene_binding": dict(scene_binding) if scene_binding is not None else None,
+            "dispatch_state": "admitted",
+            "request_identity": identity,
+            "exact_request_identity": exact_identity,
+            "event": {
+                "event_id": admitted["event_id"],
+                "event_type": admitted["event_type"],
+                "idempotency_key": admitted["idempotency_key"],
+            },
+        }
     step_run_ids = [f"{run_id}:execute"]
     expires_at = (datetime.fromisoformat(issued_at) + timedelta(seconds=ttl_seconds)).isoformat()
     policy = {
@@ -885,6 +1131,38 @@ def dispatch_admitted_workflow(
         )
     )
     registry = load_yaml(root / Path(admission_options.get("omo_dir", ".omo")) / "_truth" / "registry" / "workers.yaml")
+    native_transport_request = admission_options.pop("native_transport_request", None)
+    creator_confirmation = admission_options.pop("creator_confirmation", None)
+    native_runner = admission_options.pop("native_runner", None)
+    if native_transport_request is not None or worker_id == "creator-manual":
+        from .creator_manual_native_executor import execute_native_creator_manual
+        from .creator_manual_transport import TransportRequest
+
+        if not isinstance(native_transport_request, TransportRequest):
+            raise WorkflowDispatchError("creator-manual native transport request is required")
+        if not isinstance(creator_confirmation, Mapping):
+            raise WorkflowDispatchError("creator-manual Creator confirmation is required")
+        if not callable(native_runner):
+            raise WorkflowDispatchError("creator-manual native runner is required")
+        try:
+            result = execute_native_creator_manual(
+                root,
+                task_id=task_id,
+                backend=backend,
+                worker_registry=registry,
+                transport_request=native_transport_request,
+                creator_confirmation=creator_confirmation,
+                request_identity=request_identity,
+                required_capabilities=required_capabilities,
+                capability_health=capability_health,
+                runner=native_runner,
+                now=admission_options.get("now"),
+                omo_dir=admission_options.get("omo_dir", ".omo"),
+                ttl_seconds=int(admission_options.get("ttl_seconds", 900)),
+            )
+        except Exception as exc:
+            raise WorkflowDispatchError(f"creator-manual native execution failed: {exc}") from exc
+        return {**result, "dispatch_state": "completed"}
     _require_worker_ack_protocol(registry, worker_id, transport)
     _build_launch_argv(
         registry,

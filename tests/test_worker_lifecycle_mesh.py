@@ -78,6 +78,8 @@ def _exact_grant(run_id: str, step_run_id: str) -> tuple[dict, dict]:
         "bet_id": request_identity["bet_id"],
         "workflow_id": "test-workflow",
         "workflow_run_id": run_id,
+        "policy_schema_version": "agent-workflow-policy/v2",
+        "backend": "agent-workflow",
         "packet_id": request_identity["packet_id"],
         "packet_hash": request_identity["packet_hash"],
         "capability_requirements": requirements,

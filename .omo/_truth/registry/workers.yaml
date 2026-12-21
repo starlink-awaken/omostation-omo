@@ -14,6 +14,57 @@ workers:
     transports:
       cli_prompt:
         command: 'cat {prompt}'
+
+  # Human-gated native OMO lifecycle worker. Execution still requires a valid
+  # Creator confirmation and task-scoped approval at the native executor gate.
+  - id: creator-manual
+    enabled: false
+    admission_state: declared
+    provider_ref: creator-manual
+    role: worker
+    class: internal_human_gated
+    transports:
+      acp_stdio:
+        command: 'creator-manual-native'
+        worker_ack_protocol: omo-worker-origin-ack/v1
+        provider_conformance:
+          transport_id: creator_manual
+          operation_level: L2
+          write_scope: human_gated
+          workspace_admission: task_scoped
+          states: [awaiting_human_action, settled_observed, failed]
+    capabilities:
+      - bos-service:runtime.environment.switch
+    require_explicit_capabilities: true
+    allowed_operation_level: L2
+    forbidden_domains:
+      - credentials
+      - network_configuration
+    supervision:
+      controller_approval: required
+      provider_review: creator_confirmation_required
+      waiting_state: awaiting_human_action
+      readiness_evidence: native_worker_done_and_receipt_digest
+      transport_ack_is_readiness: false
+      controller_direct_start_required: true
+    write_scope:
+      mode: human_gated
+      forbidden_paths:
+        - .omo/state/system.yaml
+        - .omo/goals/current.yaml
+        - production_database
+        - credentials
+        - network_configuration
+    provenance:
+      approved_by: principal:creator
+      approval_ref: native-creator-manual-lifecycle-candidate-20261221
+      artifact_sha256: 9a87b883cc5c2f5060c4cad8244dc01ad5cd848922a7ce71ab5237168cc35c95
+    lease_policy:
+      heartbeat_interval_seconds: 300
+      warning_after_seconds: 900
+      lease_expired_after_seconds: 1200
+      reclaim_after_seconds: 1800
+
 heartbeat_interval_seconds: 300
 last_heartbeat: '2026-06-11T09:40:00Z'
 default_worker_role: coder

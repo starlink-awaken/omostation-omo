@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from omo.omo_ingress_task_promotion import promote_task_to_active
 from omo.workflow_mesh import WorkflowMeshStore
 from omo.workflow_promotion import WorkflowPromotionError, request_workflow_from_task
 
@@ -106,3 +107,21 @@ def test_request_cannot_exceed_task_operation_level(tmp_path: Path) -> None:
 
     with pytest.raises(WorkflowPromotionError, match="exceeds task allowance"):
         _request(tmp_path, operation_level="L2")
+
+
+def test_request_accepts_already_promoted_active_task(tmp_path: Path) -> None:
+    _task(tmp_path)
+    promote_task_to_active(
+        tmp_path / ".omo",
+        task_id="TASK-KNOWLEDGE-1",
+        actor="pytest",
+        now="2026-08-02T15:59:00Z",
+    )
+
+    result = _request(tmp_path)
+
+    assert result["status"] == "requested"
+    assert result["task_ref"] == ".omo/tasks/active/TASK-KNOWLEDGE-1.yaml"
+    event = WorkflowMeshStore(tmp_path / ".omo").events()[0]
+    assert event["payload"]["task_ref"] == ".omo/tasks/active/TASK-KNOWLEDGE-1.yaml"
+    assert WorkflowMeshStore(tmp_path / ".omo").snapshot(result["workflow_run_id"])["state"] == "planned"

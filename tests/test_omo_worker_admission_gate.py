@@ -688,7 +688,10 @@ def _seed_exact_workflow_packet(
             },
         )
     )
-    store.append(
+    # This fixture represents an immutable pre-v2 event already present in
+    # history. Load it directly instead of pretending a live append may create
+    # a versionless exact admission.
+    store._log.append(  # noqa: SLF001 - frozen historical fixture only
         new_workflow_event(
             "WorkflowAdmitted",
             run_id,
@@ -702,7 +705,8 @@ def _seed_exact_workflow_packet(
                 "proof": grant["proof"],
                 "request_identity": exact_identity,
             },
-        )
+        ),
+        sort_keys=True,
     )
     packet = {
         "workflow_run_id": run_id,
