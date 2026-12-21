@@ -1,9 +1,19 @@
+import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 from omo.event_ledger import LedgerBroker
-from omo.event_ledger.publisher import publish_due, publish_to_bus, run_once
+from omo.event_ledger.publisher import (
+    PublishUncertainError,
+    publish_due,
+    publish_to_bus,
+    resolve_persistent_bus_db,
+    run_once,
+)
 
 
 def _broker(tmp_path: Path) -> LedgerBroker:
@@ -228,3 +238,65 @@ def test_publish_to_bus_returns_the_real_bus_event_id(monkeypatch) -> None:
     assert receipt == "bus-event-1"
     assert captured["envelope"]["topic"] == "bos://test"
     assert captured["envelope"]["payload"]["event_id"] == "event-1"
+
+
+def test_publish_to_bus_persistent_transport_is_explicit_and_durable(monkeypatch, tmp_path: Path) -> None:
+    pytest.importorskip("bus_foundation")
+    persistent_db = tmp_path / "runtime" / "omo" / "persistent-bus.db"
+    monkeypatch.setenv("OMOSTATION_STATE_ROOT", str(tmp_path))
+    monkeypatch.setenv("OMO_EVENT_TRANSPORT", "persistent")
+    monkeypatch.setenv("OMO_PERSISTENT_BUS_DB", str(persistent_db))
+
+    receipt = publish_to_bus("event-persistent-1", {"hello": "world"}, "ledger")
+    replay_receipt = publish_to_bus("event-persistent-1", {"hello": "world"}, "ledger")
+
+    from bus_foundation.backends.persistent_bus import PersistentBusBackend
+
+    reader = PersistentBusBackend(db_path=persistent_db)
+    try:
+        rows = reader._conn.execute("SELECT id, event_type, envelope_json FROM persistent_events").fetchall()
+    finally:
+        reader.close()
+
+    assert isinstance(receipt, str) and receipt
+    assert replay_receipt == receipt
+    assert len(rows) == 1
+    assert rows[0]["id"] == receipt
+    assert json.loads(rows[0]["envelope_json"])["payload"]["event_id"] == "event-persistent-1"
+
+
+def test_publish_to_bus_rejects_persistent_transport_without_explicit_path(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("OMO_EVENT_TRANSPORT", "persistent")
+    monkeypatch.delenv("OMO_PERSISTENT_BUS_DB", raising=False)
+
+    with pytest.raises(PublishUncertainError, match="OMO_PERSISTENT_BUS_DB"):
+        publish_to_bus("event-persistent-missing-path", {}, "ledger")
+
+
+def test_persistent_bus_path_is_absolute_and_runtime_scoped(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("OMOSTATION_STATE_ROOT", str(tmp_path))
+    allowed = tmp_path / "runtime" / "omo" / "bus.db"
+    assert resolve_persistent_bus_db(allowed) == allowed.resolve()
+
+    with pytest.raises(PublishUncertainError, match="absolute"):
+        resolve_persistent_bus_db("runtime/omo/bus.db")
+    with pytest.raises(PublishUncertainError, match="below allowed runtime root"):
+        resolve_persistent_bus_db(tmp_path / "outside" / "bus.db")
+
+    escaped = tmp_path / "runtime" / "omo" / "escape.db"
+    escaped.parent.mkdir(parents=True)
+    escaped.symlink_to(tmp_path / "outside" / "bus.db")
+    with pytest.raises(PublishUncertainError, match="below allowed runtime root"):
+        resolve_persistent_bus_db(escaped)
+
+
+def test_persistent_bus_path_rejects_relative_environment_value(
+    monkeypatch,
+) -> None:
+    pytest.importorskip("bus_foundation")
+    monkeypatch.setenv("OMO_EVENT_TRANSPORT", "persistent")
+    monkeypatch.setenv("OMO_PERSISTENT_BUS_DB", "runtime/omo/bus.db")
+    with pytest.raises(PublishUncertainError, match="absolute"):
+        publish_to_bus("event-relative-path", {}, "ledger")
