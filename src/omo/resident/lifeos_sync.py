@@ -14,9 +14,20 @@ from datetime import UTC, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from omo.resident import WORKSPACE
+
 logger = logging.getLogger("omo.resident.lifeos_sync")
 
-MEMORY_DIR = Path("~/.claude/projects/-Users-xiamingxing-Workspace/memory")
+
+def _claude_memory_dir() -> Path:
+    """Claude Code 会话项目目录名 = 绝对路径把 `/` 换成 `-` (如 `-Users-<user>-Workspace`)。
+
+    按当前 checkout 根推导, 不写死家目录。
+    """
+    return Path.home() / ".claude" / "projects" / str(WORKSPACE).replace("/", "-") / "memory"
+
+
+MEMORY_DIR = _claude_memory_dir()
 INDEX_FILE = MEMORY_DIR / "MEMORY.md"
 LIFEOS_CORE_DIR = Path("~/.claude/LIFEOS/MEMORY")
 CARDS_DIR = Path.home() / ".local/share/omostation/cards"

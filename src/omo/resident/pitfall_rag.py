@@ -14,10 +14,20 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from omo.omo_paths import code_root
+from omo.resident import WORKSPACE
 
 logger = logging.getLogger("omo.resident.pitfall_rag")
 
-MEMORY_DIR = Path("~/.claude/projects/-Users-xiamingxing-Workspace/memory")
+
+def _claude_memory_dir() -> Path:
+    """Claude Code 会话项目目录名 = 绝对路径把 `/` 换成 `-` (如 `-Users-<user>-Workspace`)。
+
+    按当前 checkout 根推导, 不写死家目录。
+    """
+    return Path.home() / ".claude" / "projects" / str(WORKSPACE).replace("/", "-") / "memory"
+
+
+MEMORY_DIR = _claude_memory_dir()
 AGENTS_MD_PATH = code_root() / "AGENTS.md"
 
 # 静态内置高频主权硬纪律 (兜底防丢)
@@ -336,7 +346,7 @@ def distill_pitfall_from_diff(
         is_deterministic = True
 
     # 典型模式 3: 工作区双根硬编码
-    elif "/users/xiamingxing/workspace" in diff_lower and "code_root" in diff_lower:
+    elif str(WORKSPACE).lower() in diff_lower and "code_root" in diff_lower:
         rule_id = "pitfall-distilled-workspace-hardcoding"
         title = "严禁硬编码 Workspace 字面量路径"
         domain = "python/paths"
