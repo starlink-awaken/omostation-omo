@@ -51,6 +51,7 @@ PROFILE_ENVS = (
     "OMO_PATH_ACL_PROFILE",  # omo_path_acl._default_profile_path
     "OMO_DEBT_RECEIPT_LOG",  # omo_debt_receipt.resolve_receipt_log_path
     "OMO_CARDS_DB",  # omo_cards.cards_db_path
+    "OMO_PERSISTENT_BUS_ROOT",  # event_ledger.publisher.publish_to_bus
 )
 
 _MODULE_DIR = Path(__file__).resolve().parent

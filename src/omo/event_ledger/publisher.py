@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 from argparse import ArgumentParser
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Callable
 
 from .broker import (
@@ -21,6 +23,8 @@ from .broker import (
 PublishFn = Callable[[str, dict[str, Any], str], str]
 _BACKOFF_SECONDS = (5, 30, 120, 600)
 _LEASE_SECONDS = 30
+_PERSISTENT_BUS_ROOT_ENV = "OMO_PERSISTENT_BUS_ROOT"
+_PERSISTENT_BUS_SCHEMA_ROOT = "runtime/omo"
 
 
 @dataclass(frozen=True)
@@ -144,19 +148,94 @@ def publish_due(
     return results
 
 
-def publish_to_bus(event_id: str, payload: dict[str, Any], destination: str) -> str:
-    """Publish one outbox event through the existing Bus Foundation authority."""
-    from bus_foundation import publish
+def _build_envelope(
+    event_id: str,
+    payload: dict[str, Any],
+    destination: str,
+    *,
+    envelope_id: str | None = None,
+) -> Any:
     from bus_foundation.envelope import OmniEnvelope, OmniPlane
 
-    envelope = OmniEnvelope(
-        plane=OmniPlane.EVENT,
-        topic=destination,
-        source_uri="bos://event-ledger/outbox",
-        trace_id=event_id,
-        payload={"event_id": event_id, "payload": payload},
+    kwargs: dict[str, Any] = {
+        "plane": OmniPlane.EVENT,
+        "topic": destination,
+        "source_uri": "bos://event-ledger/outbox",
+        "trace_id": event_id,
+        "payload": {"event_id": event_id, "payload": payload},
+    }
+    if envelope_id is not None:
+        kwargs["id"] = envelope_id
+    return OmniEnvelope(
+        **kwargs,
     )
-    receipt = publish(envelope)
+
+
+def _persistent_bus_allowed_root() -> Path:
+    """Return the resolved runtime root permitted for persistent bus state."""
+    configured_root = os.environ.get(_PERSISTENT_BUS_ROOT_ENV, "").strip()
+    if configured_root:
+        root = Path(configured_root).expanduser()
+        if not root.is_absolute():
+            raise PublishUncertainError(f"{_PERSISTENT_BUS_ROOT_ENV} must be an absolute path")
+        return root.resolve(strict=False)
+
+    from ..omo_paths import state_root
+
+    return (state_root() / _PERSISTENT_BUS_SCHEMA_ROOT).resolve(strict=False)
+
+
+def resolve_persistent_bus_db(value: str | Path) -> Path:
+    """Resolve a persistent bus DB and enforce the runtime directory boundary."""
+    raw = Path(value).expanduser()
+    if not raw.is_absolute():
+        raise PublishUncertainError("persistent bus DB path must be absolute")
+    resolved = raw.resolve(strict=False)
+    root = _persistent_bus_allowed_root()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise PublishUncertainError(f"persistent bus DB must be below allowed runtime root: {root}") from exc
+    return resolved
+
+
+def publish_to_persistent_bus(event_id: str, payload: dict[str, Any], destination: str) -> str:
+    """Publish one event to an explicitly configured durable bus SQLite file.
+
+    Persistent transport is opt-in so the historical in-process eventbus
+    remains the default.  The database path is mandatory to prevent an
+    accidental fallback to a process-local or implicit production location.
+    """
+    db_value = os.environ.get("OMO_PERSISTENT_BUS_DB", "").strip()
+    if not db_value:
+        raise PublishUncertainError("persistent transport requires OMO_PERSISTENT_BUS_DB to be set")
+    from bus_foundation.backends.persistent_bus import PersistentBusBackend
+
+    backend = PersistentBusBackend(db_path=resolve_persistent_bus_db(db_value))
+    try:
+        receipt = backend.publish(_build_envelope(event_id, payload, destination, envelope_id=event_id))
+    finally:
+        backend.close()
+    if not isinstance(receipt, str) or not receipt.strip():
+        raise PublishUncertainError("persistent bus returned no durable event id")
+    return receipt
+
+
+def publish_to_bus(event_id: str, payload: dict[str, Any], destination: str) -> str:
+    """Publish through the selected Bus Foundation transport.
+
+    ``eventbus`` keeps the legacy in-process behavior.  ``persistent`` is an
+    explicit opt-in and requires ``OMO_PERSISTENT_BUS_DB``.
+    """
+    transport = os.environ.get("OMO_EVENT_TRANSPORT", "eventbus").strip().lower()
+    if transport == "persistent":
+        return publish_to_persistent_bus(event_id, payload, destination)
+    if transport != "eventbus":
+        raise PublishUncertainError(f"unsupported OMO_EVENT_TRANSPORT: {transport!r}")
+
+    from bus_foundation import publish
+
+    receipt = publish(_build_envelope(event_id, payload, destination))
     if not isinstance(receipt, str) or not receipt.strip():
         raise PublishUncertainError("bus returned no durable event id")
     return receipt
@@ -212,6 +291,8 @@ __all__ = [
     "PublishResult",
     "PublishUncertainError",
     "publish_due",
+    "publish_to_persistent_bus",
+    "resolve_persistent_bus_db",
     "publish_to_bus",
     "run_once",
 ]
