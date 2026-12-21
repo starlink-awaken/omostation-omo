@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import sys
 import time
@@ -65,6 +66,9 @@ def _collect_metrics(task_files: list[Path]) -> dict[str, Counter]:
         priority_c[data.get("priority", "unassigned")] += 1
         risk_c[data.get("risk_level", "unassigned")] += 1
         owner = data.get("owner") or data.get("assigned_to") or "unassigned"
+        # YAML permits structured owner metadata; Counter keys must remain hashable.
+        if isinstance(owner, (dict, list, set, tuple)):
+            owner = json.dumps(owner, ensure_ascii=False, sort_keys=True, default=str)
         owner_c[owner] += 1
         phase_c[str(data.get("phase", "unphased"))] += 1
         status_c[data.get("status", "unknown")] += 1
