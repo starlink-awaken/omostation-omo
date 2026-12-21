@@ -22,7 +22,16 @@ import yaml
 
 from omo.resident import WORKSPACE
 
-DEFAULT_MEMORY_DIR = Path.home() / ".codebuddy" / "projects" / "Users-xiamingxing-Workspace" / "memory"
+
+def _codebuddy_memory_dir() -> Path:
+    """CodeBuddy 项目目录名 = 绝对路径去掉前导 `/` 后把 `/` 换成 `-` (如 `Users-<user>-Workspace`)。
+
+    按当前 checkout 根推导, 不写死家目录。
+    """
+    return Path.home() / ".codebuddy" / "projects" / str(WORKSPACE).lstrip("/").replace("/", "-") / "memory"
+
+
+DEFAULT_MEMORY_DIR = _codebuddy_memory_dir()
 
 _TYPE_MAP = {
     "user": "semantic",
