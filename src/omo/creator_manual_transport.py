@@ -164,6 +164,16 @@ def _path_overlaps(left: str, right: str) -> bool:
     return a == b or (len(a) < len(b) and b[: len(a)] == a) or (len(b) < len(a) and a[: len(b)] == b)
 
 
+def _has_omo_src_layout(root: Path) -> bool:
+    """Accept a checkout root or the governed workspace root.
+
+    OMO runtime state is intentionally kept at the workspace root while the
+    source checkout lives under ``projects/omo``.  The transport must validate
+    both layouts without treating the runtime state directory as code.
+    """
+    return (root / "src" / "omo").is_dir() or (root / "projects" / "omo" / "src" / "omo").is_dir()
+
+
 def build_omo_cli_command(workspace_root: Path, *args: str) -> tuple[str, ...]:
     """Build an executable command for the current ``src/omo`` checkout.
 
@@ -174,7 +184,7 @@ def build_omo_cli_command(workspace_root: Path, *args: str) -> tuple[str, ...]:
     root = Path(workspace_root).expanduser()
     if not root.is_absolute() or root.is_symlink() or not root.is_dir():
         raise CreatorManualTransportError("workspace_root_invalid")
-    if not (root / "src" / "omo").is_dir():
+    if not _has_omo_src_layout(root):
         raise CreatorManualTransportError("omo_src_layout_missing")
     return ("uv", "run", "--project", str(root), "--frozen", "omo", *map(str, args))
 
@@ -376,7 +386,7 @@ class CreatorManualTransport:
         root = Path(request.workspace_root).expanduser()
         if not root.is_absolute() or root.is_symlink() or not root.is_dir():
             raise CreatorManualTransportError("workspace_root_invalid")
-        if not (root / "src" / "omo").is_dir():
+        if not _has_omo_src_layout(root):
             raise CreatorManualTransportError("omo_src_layout_missing")
         if request.operation_level != OPERATION_LEVEL:
             raise CreatorManualTransportError("operation_level_invalid")
