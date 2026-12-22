@@ -67,9 +67,7 @@ def test_missing_heartbeat_is_not_healthy(tmp_path: Path, dispatch_state: str) -
     ("age_seconds", "expected_health"),
     [(600, "healthy"), (1200, "stale"), (1800, "reclaim_due")],
 )
-def test_existing_heartbeat_thresholds_remain_unchanged(
-    tmp_path: Path, age_seconds: int, expected_health: str
-) -> None:
+def test_existing_heartbeat_thresholds_remain_unchanged(tmp_path: Path, age_seconds: int, expected_health: str) -> None:
     now = "2026-12-20T00:00:00Z"
     _write_dispatch(tmp_path, dispatch_state="active", last_checkpoint_at="2026-12-20T00:00:00Z")
     path = tmp_path / ".omo/workers/runs/dispatch-status-dispatch.yaml"
