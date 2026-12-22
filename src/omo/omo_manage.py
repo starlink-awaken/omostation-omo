@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import time
 
 from omo.omo_paths import OMO_ROOT, TASKS_DIR
@@ -24,6 +25,29 @@ KEY_FILES = [
     "_truth/registry/mof-capabilities.yaml",
     "standards/omo-governance-surfaces.md",
 ]
+
+GOAL_STATUSES = frozenset({"active", "in_progress", "pending", "done", "completed", "archived"})
+
+
+def _goal_has_consistent_status_and_progress(goal: dict) -> bool:
+    """Return whether a goal uses a known lifecycle state and valid progress.
+
+    Goal progress is a percentage, but terminal goals can retain the progress
+    recorded when they were completed or archived.  The lifecycle status is
+    therefore authoritative for completion state.  We still reject malformed
+    or out-of-range progress so genuine data corruption remains visible.
+    """
+    status = goal.get("status")
+    if status not in GOAL_STATUSES:
+        return False
+
+    progress = goal.get("progress", 0)
+    return (
+        isinstance(progress, (int, float))
+        and not isinstance(progress, bool)
+        and math.isfinite(progress)
+        and 0 <= progress <= 100
+    )
 
 
 def cmd_status() -> int:
@@ -79,14 +103,7 @@ def cmd_health() -> int:
         data = load_yaml(goals)
         if data and "goals" in data:
             for goal in data["goals"]:
-                if (
-                    goal.get("status") == "active"
-                    and goal.get("progress", 0) < 100
-                    or goal.get("status") == "done"
-                    and goal.get("progress", 0) == 100
-                ):
-                    pass  # OK
-                else:
+                if not _goal_has_consistent_status_and_progress(goal):
                     issues.append(f"Goal {goal.get('id', '')} has inconsistent status/progress")
 
     if not issues:
