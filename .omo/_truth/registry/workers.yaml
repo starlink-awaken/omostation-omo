@@ -18,8 +18,8 @@ workers:
   # Human-gated native OMO lifecycle worker. Execution still requires a valid
   # Creator confirmation and task-scoped approval at the native executor gate.
   - id: creator-manual
-    enabled: false
-    admission_state: declared
+    enabled: true
+    admission_state: admitted
     provider_ref: creator-manual
     role: worker
     class: internal_human_gated
