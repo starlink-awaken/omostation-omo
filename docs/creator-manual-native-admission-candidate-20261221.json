@@ -1,0 +1,9 @@
+{
+  "schema": "omo-worker-admission-candidate/v1",
+  "worker_id": "creator-manual",
+  "status": "candidate",
+  "approved_by": "principal:creator",
+  "approval_ref": "native-creator-manual-lifecycle-candidate-20261221",
+  "scope": "human-gated L2 task-scoped runtime environment switch",
+  "requires": ["task-scoped approval", "signed Creator confirmation", "exact request identity", "bounded write scope"]
+}

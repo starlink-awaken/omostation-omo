@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,6 +20,12 @@ from .orchestration_contract import (
 from .workflow_dispatch_errors import WorkflowDispatchError
 from .workflow_mesh import WorkflowMeshStore, new_workflow_event
 
+_APPROVAL_TRUST_ROOT = Path("/etc/genesis/creator_allowed_signers")
+_APPROVAL_SIGNATURE_NAMESPACE = "genesis-omo"
+_APPROVAL_SIGNERS = {
+    "principal:creator": "genesis-creator",
+}
+
 
 def _canonical(value: dict[str, Any]) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -27,6 +34,87 @@ def _canonical(value: dict[str, Any]) -> bytes:
 def _proof(grant: dict[str, Any]) -> str:
     unsigned = {key: value for key, value in grant.items() if key != "proof"}
     return hashlib.sha256(_canonical(unsigned)).hexdigest()
+
+
+def _approval_signature_payload(approval: Mapping[str, Any]) -> bytes:
+    """Return the detached-signature payload for an immutable approval."""
+    fields = (
+        "approval_id",
+        "task_id",
+        "approval_status",
+        "approval_scope",
+        "approver",
+        "approved_at",
+        "expires_at",
+        "refs",
+    )
+    return _canonical({field: approval.get(field) for field in fields})
+
+
+def _safe_child_path(root: Path, ref: object, *, label: str) -> Path:
+    if not isinstance(ref, str) or not ref.strip():
+        raise WorkflowDispatchError(f"{label} is missing")
+    candidate = Path(ref)
+    if candidate.is_absolute():
+        raise WorkflowDispatchError(f"{label} must be relative")
+    if (root / candidate).is_symlink():
+        raise WorkflowDispatchError(f"{label} must be a regular file")
+    try:
+        resolved = (root / candidate).resolve(strict=True)
+        resolved.relative_to(root.resolve())
+    except (OSError, ValueError) as exc:
+        raise WorkflowDispatchError(f"{label} is missing or invalid") from exc
+    if resolved.is_symlink() or not resolved.is_file():
+        raise WorkflowDispatchError(f"{label} must be a regular file")
+    return resolved
+
+
+def _verify_approval_signature(root: Path, approval: Mapping[str, Any]) -> None:
+    """Verify a Creator approval against the fixed system trust root.
+
+    The trust root is deliberately not read from the approval artifact. This
+    keeps a task from selecting its own authority and makes a missing or
+    malformed signature fail closed before admission.
+    """
+    approver = approval.get("approver")
+    signer_identity = approval.get("signer_identity")
+    expected_signer = _APPROVAL_SIGNERS.get(approver)
+    if expected_signer is None or signer_identity != expected_signer:
+        raise WorkflowDispatchError("promotion approval signer identity is invalid")
+
+    payload = _approval_signature_payload(approval)
+    expected_digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+    if approval.get("signed_payload_digest") != expected_digest:
+        raise WorkflowDispatchError("promotion approval signature digest mismatch")
+
+    trust_root = _APPROVAL_TRUST_ROOT
+    if trust_root.is_symlink() or not trust_root.is_file():
+        raise WorkflowDispatchError("promotion approval trust root is unavailable")
+    signature_path = _safe_child_path(root, approval.get("signature_ref"), label="promotion approval signature")
+    try:
+        result = subprocess.run(
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                str(trust_root),
+                "-I",
+                str(signer_identity),
+                "-n",
+                _APPROVAL_SIGNATURE_NAMESPACE,
+                "-s",
+                str(signature_path),
+            ],
+            input=payload,
+            capture_output=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise WorkflowDispatchError("promotion approval signature verification failed") from exc
+    if result.returncode != 0:
+        raise WorkflowDispatchError("promotion approval signature verification failed")
 
 
 def _approval_state(
@@ -47,8 +135,13 @@ def _approval_state(
         return {"required": False, "status": "not_required", "ref": approval_ref}
     if not approval_ref:
         raise WorkflowDispatchError("human approval is required before dispatch")
+    if task_file.is_symlink() or not task_file.is_file():
+        raise WorkflowDispatchError("task file must be a regular file")
+    approval_candidate = root / str(approval_ref)
+    if approval_candidate.is_symlink():
+        raise WorkflowDispatchError("approval record must be a regular file")
     try:
-        approval_path = (root / str(approval_ref)).resolve(strict=True)
+        approval_path = approval_candidate.resolve(strict=True)
         approval_path.relative_to(root.resolve())
     except (OSError, ValueError) as exc:
         raise WorkflowDispatchError("approval record is missing or invalid") from exc
@@ -76,11 +169,47 @@ def _approval_state(
     scope = approval.get("approval_scope")
     if scope not in {"workflow.execute", "task.promote_apply"}:
         raise WorkflowDispatchError("approval scope does not authorize execution")
+    if scope == "task.promote_apply":
+        approver = approval.get("approver")
+        approved_at = approval.get("approved_at")
+        if not isinstance(approver, str) or not approver.strip():
+            raise WorkflowDispatchError("promotion approval identity is missing")
+        if not approver.startswith("principal:"):
+            raise WorkflowDispatchError("promotion approval principal is invalid")
+        if not isinstance(approved_at, str) or not approved_at.strip():
+            raise WorkflowDispatchError("promotion approval timestamp is missing")
+        try:
+            approved_time = datetime.fromisoformat(approved_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise WorkflowDispatchError("promotion approval timestamp is invalid") from exc
+        if approved_time.tzinfo is None:
+            raise WorkflowDispatchError("promotion approval timestamp must include timezone")
+        observed_time = datetime.fromisoformat(now.replace("Z", "+00:00")) if now else datetime.now(UTC)
+        if observed_time.tzinfo is None:
+            observed_time = observed_time.replace(tzinfo=UTC)
+        if approved_time > observed_time:
+            raise WorkflowDispatchError("promotion approval timestamp is in the future")
     task_ref = str(task_file.relative_to(root))
     refs = approval.get("refs", {})
-    valid_task_refs = {task_ref, str(approval_ref), *(accepted_task_refs or set())}
+    valid_task_refs = {task_ref}
+    # A promotion approval is created while the task is still in planned/.  The
+    # subsequent native request is intentionally bound to the promoted active/
+    # task.  Preserve that exact same-filename reference as a compatibility
+    # alias, while limiting the relaxation to the promotion scope and an active
+    # task.  This avoids accepting arbitrary historical or cross-task refs.
+    if scope == "task.promote_apply" and task_file.parent.name == "active":
+        planned_path = task_file.parent.parent / "planned" / task_file.name
+        if planned_path.is_symlink():
+            raise WorkflowDispatchError("planned task compatibility reference is a symlink")
+        if planned_path.exists():
+            if not planned_path.is_file() or planned_path.read_bytes() != task_file.read_bytes():
+                raise WorkflowDispatchError("planned and active task payloads conflict")
+        planned_task_ref = str(planned_path.relative_to(root))
+        valid_task_refs.add(planned_task_ref)
     if refs.get("task_ref") not in valid_task_refs:
         raise WorkflowDispatchError("approval record task reference mismatch")
+    if scope == "task.promote_apply":
+        _verify_approval_signature(root, approval)
     return {
         "required": True,
         "status": "granted",

@@ -37,6 +37,21 @@ def _find_omo_dir() -> Path:
     return find_omo_dir()
 
 
+def _resolve_omo_dir(raw: str | None) -> Path:
+    """Resolve an explicit task state root when supplied."""
+    if raw:
+        return Path(raw).expanduser().absolute()
+    return _find_omo_dir()
+
+
+def _add_omo_dir_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--omo-dir",
+        default=None,
+        help="Explicit .omo directory for task lifecycle operations",
+    )
+
+
 def cmd_task_list(omo_dir: Path, status: str | None) -> int:
     """List tasks filtered by status directory."""
     if status:
@@ -229,9 +244,11 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command")
 
     tl = sub.add_parser("list", help="List tasks")
+    _add_omo_dir_arg(tl)
     tl.add_argument("--status", "-s", choices=["active", "planned", "done"], help="Filter by status")
 
     tc = sub.add_parser("create", help="Create a new task")
+    _add_omo_dir_arg(tc)
     tc.add_argument("--title", required=True, help="Task title")
     tc.add_argument("--desc", default="", help="Task description")
     tc.add_argument("--priority", default="P2", help="Task priority (P0, P1, P2)")
@@ -278,9 +295,11 @@ def main(argv: list[str] | None = None) -> int:
     tc.add_argument("--source-ref", default="", help="Stable source ref for ingress registry")
 
     td = sub.add_parser("done", help="归档任务为完成 (planned/active → done)")
+    _add_omo_dir_arg(td)
     td.add_argument("task_id", help="Task ID (如 IMPORTED-64f7c6 / TASK-XXXXXXXX)")
 
     tr = sub.add_parser("refresh-evidence", help="刷新 done task 的 evidence_paths")
+    _add_omo_dir_arg(tr)
     tr.add_argument("task_id", help="Done task ID")
     tr.add_argument(
         "--evidence-path",
@@ -295,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         "add-evidence",
         help="为 planned/active task 补 evidence_paths (归档前加 evidence)",
     )
+    _add_omo_dir_arg(tad)
     tad.add_argument("task_id", help="Planned/active task ID")
     tad.add_argument(
         "--evidence-path",
@@ -306,11 +326,12 @@ def main(argv: list[str] | None = None) -> int:
     tad.add_argument("--source-ref", default="", help="Stable source ref for audit trail")
 
     ta = sub.add_parser("repair-approval", help="修复 task 的 promotion approval 工件")
+    _add_omo_dir_arg(ta)
     ta.add_argument("task_id", help="Task ID")
     ta.add_argument("--source-ref", default="", help="Stable source ref for audit trail")
 
     args = parser.parse_args(argv)
-    omo_dir = _find_omo_dir()
+    omo_dir = _resolve_omo_dir(getattr(args, "omo_dir", None))
 
     if args.command == "list":
         return cmd_task_list(omo_dir, args.status)

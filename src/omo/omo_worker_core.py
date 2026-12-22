@@ -213,6 +213,17 @@ def _require_worker_policy(
     if scope_mode == "none" and allowed_write_paths:
         raise ValueError(f"worker policy denied: worker_id={worker_id} reason=write_scope_denied mode=none")
 
+    declared_paths = task.get("write_paths")
+    if declared_paths is not None:
+        if not isinstance(declared_paths, list) or any(
+            not isinstance(path, str) or not path.strip() for path in declared_paths
+        ):
+            raise ValueError(f"worker policy denied: worker_id={worker_id} reason=invalid_task_write_paths")
+        declared = {str(Path(path).expanduser().resolve(strict=False)) for path in declared_paths}
+        provided_paths = {str(Path(path).expanduser().resolve(strict=False)) for path in allowed_write_paths}
+        if declared != provided_paths:
+            raise ValueError(f"worker policy denied: worker_id={worker_id} reason=write_scope_mismatch")
+
     required, explicit_capabilities = _required_capabilities(
         task,
         workflow_packet,

@@ -199,6 +199,7 @@ _AGENT_WORKFLOW_IDENTITY_FIELDS = {
     "capability_requirements_digest",
 }
 EXACT_REQUEST_DISCRIMINATOR = "agent-workflow-exact/v1"
+EXACT_POLICY_SCHEMA_VERSION = "agent-workflow-policy/v2"
 _EXACT_COORDINATOR_CAPABILITY = object()
 _SHA256_REF_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
@@ -342,6 +343,7 @@ def _validate_admission_payload(
     *,
     exact_request_identity: Mapping[str, Any] | None = None,
     requested_workflow_id: str | None = None,
+    allow_legacy_backend: bool = False,
 ) -> dict[str, Any]:
     admission = payload.get("admission") or payload
     if not isinstance(admission, dict):
@@ -429,6 +431,7 @@ def _validate_admission_payload(
             "bet_id": identity["bet_id"],
             "workflow_id": requested_workflow_id,
             "workflow_run_id": run_id,
+            "policy_schema_version": EXACT_POLICY_SCHEMA_VERSION,
             "packet_id": identity["packet_id"],
             "packet_hash": identity["packet_hash"],
             "capability_requirements": identity["capability_requirements"],
@@ -439,10 +442,20 @@ def _validate_admission_payload(
             "requested_budget": 0.0,
         }
         source_receipt_digests = expected_policy["source_receipt_digests"]
+        expected_policy_with_backend = {**expected_policy, "backend": admission.get("backend")}
+        policy_matches_current = isinstance(policy, Mapping) and dict(policy) == expected_policy_with_backend
+        # Historical exact admissions are versionless v1 records. The new v2
+        # schema is emitted by the adapter and cannot omit backend.
+        legacy_policy = {key: value for key, value in expected_policy.items() if key != "policy_schema_version"}
+        policy_matches_legacy = (
+            allow_legacy_backend
+            and isinstance(policy, Mapping)
+            and "policy_schema_version" not in policy
+            and dict(policy) == legacy_policy
+        )
         if (
             not isinstance(policy, Mapping)
-            or set(policy) != set(expected_policy)
-            or dict(policy) != expected_policy
+            or not (policy_matches_current or policy_matches_legacy)
             or not isinstance(source_receipt_digests, list)
             or len(source_receipt_digests) != len(identity["capability_requirements"])
             or any(
@@ -649,7 +662,12 @@ def record_capsule_handoff(store: WorkflowMeshStore, capsule: CapsuleRecord) -> 
     }
 
 
-def project_workflow_run(events: list[dict[str, Any]], workflow_run_id: str) -> dict[str, Any]:
+def project_workflow_run(
+    events: list[dict[str, Any]],
+    workflow_run_id: str,
+    *,
+    legacy_event_ids: set[str] | None = None,
+) -> dict[str, Any]:
     """从事件重建一个运行快照，拒绝终态后的幽灵事件。"""
     # Append-only 文件顺序是状态机顺序；不能按调用方时间戳重排，否则迟到事件
     # 可能被插入历史位置，绕过终态和恢复检查。
@@ -713,6 +731,7 @@ def project_workflow_run(events: list[dict[str, Any]], workflow_run_id: str) -> 
                 event["payload"],
                 exact_request_identity=snapshot.get("exact_request_identity"),
                 requested_workflow_id=snapshot.get("requested_workflow_id"),
+                allow_legacy_backend=(legacy_event_ids is not None and event.get("event_id") in legacy_event_ids),
             )
             if admission["workflow_run_id"] != workflow_run_id:
                 raise WorkflowMeshEventError("Admission grant workflow_run_id mismatch")
@@ -1148,7 +1167,11 @@ class WorkflowMeshStore:
         if event["event_type"] == "WorkflowSucceeded":
             with self._lock:
                 current = self._log.read_all()
-                snapshot = project_workflow_run(current, event["workflow_run_id"])
+                snapshot = project_workflow_run(
+                    current,
+                    event["workflow_run_id"],
+                    legacy_event_ids={str(item.get("event_id")) for item in current},
+                )
                 if isinstance(snapshot.get("exact_request_identity"), Mapping):
                     raise WorkflowMeshEventError(
                         "exact WorkflowSucceeded requires authenticated worker completion append"
@@ -1162,7 +1185,11 @@ class WorkflowMeshStore:
         }:
             with self._lock:
                 current = self._log.read_all()
-                snapshot = project_workflow_run(current, event["workflow_run_id"])
+                snapshot = project_workflow_run(
+                    current,
+                    event["workflow_run_id"],
+                    legacy_event_ids={str(item.get("event_id")) for item in current},
+                )
                 if isinstance(snapshot.get("exact_request_identity"), Mapping):
                     if event["event_type"] == "StepDispatched":
                         raise WorkflowMeshEventError(
@@ -1194,7 +1221,11 @@ class WorkflowMeshStore:
             )
         run_id = event["workflow_run_id"]
         candidate = [*current, event]
-        project_workflow_run(candidate, run_id)
+        project_workflow_run(
+            candidate,
+            run_id,
+            legacy_event_ids={str(item.get("event_id")) for item in current},
+        )
         return self._log.append(event, sort_keys=True)
 
     def append_worker_ack(self, event: dict[str, Any], *, origin_proof: str) -> dict[str, Any]:
@@ -1209,7 +1240,11 @@ class WorkflowMeshStore:
             for existing in current:
                 if existing.get("idempotency_key") == event["idempotency_key"]:
                     raise WorkflowMeshEventError("worker ACK origin proof already consumed")
-            snapshot = project_workflow_run(current, event["workflow_run_id"])
+            snapshot = project_workflow_run(
+                current,
+                event["workflow_run_id"],
+                legacy_event_ids={str(item.get("event_id")) for item in current},
+            )
             _require_live_exact_admission(snapshot, event)
             worker = snapshot.get("worker")
             if not isinstance(worker, Mapping):
@@ -1233,7 +1268,11 @@ class WorkflowMeshStore:
             raise WorkflowMeshEventError("authenticated exact dispatch requires StepDispatched and origin proof")
         with self._lock:
             current = self._log.read_all()
-            snapshot = project_workflow_run(current, event["workflow_run_id"])
+            snapshot = project_workflow_run(
+                current,
+                event["workflow_run_id"],
+                legacy_event_ids={str(item.get("event_id")) for item in current},
+            )
             if not isinstance(snapshot.get("exact_request_identity"), Mapping):
                 raise WorkflowMeshEventError("authenticated exact dispatch requires exact request")
             _require_live_exact_admission(snapshot, event)
@@ -1255,7 +1294,11 @@ class WorkflowMeshStore:
             raise WorkflowMeshEventError("exact lease renewal append requires WorkerLeaseRenewed")
         with self._lock:
             current = self._log.read_all()
-            snapshot = project_workflow_run(current, event["workflow_run_id"])
+            snapshot = project_workflow_run(
+                current,
+                event["workflow_run_id"],
+                legacy_event_ids={str(item.get("event_id")) for item in current},
+            )
             if not isinstance(snapshot.get("exact_request_identity"), Mapping):
                 raise WorkflowMeshEventError("exact lease renewal requires exact request")
             _require_exact_worker_origin_proof(
@@ -1303,7 +1346,11 @@ class WorkflowMeshStore:
                 purpose="worker lease expiry",
             )
             current = self._log.read_all()
-            snapshot = project_workflow_run(current, event["workflow_run_id"])
+            snapshot = project_workflow_run(
+                current,
+                event["workflow_run_id"],
+                legacy_event_ids={str(item.get("event_id")) for item in current},
+            )
             if not isinstance(snapshot.get("exact_request_identity"), Mapping):
                 raise WorkflowMeshEventError("exact worker expiry requires exact request")
             worker = snapshot.get("worker")
@@ -1346,7 +1393,11 @@ class WorkflowMeshStore:
                 purpose="worker reclaim",
             )
             current = self._log.read_all()
-            snapshot = project_workflow_run(current, event["workflow_run_id"])
+            snapshot = project_workflow_run(
+                current,
+                event["workflow_run_id"],
+                legacy_event_ids={str(item.get("event_id")) for item in current},
+            )
             if not isinstance(snapshot.get("exact_request_identity"), Mapping):
                 raise WorkflowMeshEventError("exact worker reclaim requires exact request")
             worker = snapshot.get("worker")
@@ -1373,7 +1424,11 @@ class WorkflowMeshStore:
             raise WorkflowMeshEventError("authenticated completion requires WorkflowSucceeded and origin proof")
         with self._lock:
             current = self._log.read_all()
-            snapshot = project_workflow_run(current, event["workflow_run_id"])
+            snapshot = project_workflow_run(
+                current,
+                event["workflow_run_id"],
+                legacy_event_ids={str(item.get("event_id")) for item in current},
+            )
             if not isinstance(snapshot.get("exact_request_identity"), Mapping):
                 raise WorkflowMeshEventError("authenticated completion requires an exact workflow request")
             _require_live_exact_admission(snapshot, event)
@@ -1409,7 +1464,12 @@ class WorkflowMeshStore:
             return self._append_locked(event)
 
     def snapshot(self, workflow_run_id: str) -> dict[str, Any]:
-        return project_workflow_run(self.events(), workflow_run_id)
+        events = self.events()
+        return project_workflow_run(
+            events,
+            workflow_run_id,
+            legacy_event_ids={str(item.get("event_id")) for item in events},
+        )
 
     def step_snapshot(self, workflow_run_id: str, step_run_id: str) -> dict[str, Any] | None:
         """Return the projected StepRun owned by a WorkflowRun."""
@@ -1435,7 +1495,11 @@ class WorkflowMeshStore:
         }
         snapshots = []
         for run_id in run_ids:
-            snapshot = project_workflow_run(events, str(run_id))
+            snapshot = project_workflow_run(
+                events,
+                str(run_id),
+                legacy_event_ids={str(item.get("event_id")) for item in events},
+            )
             snapshot["event_sequence"] = last_indexes[str(run_id)]
             snapshots.append(snapshot)
         return sorted(snapshots, key=lambda snapshot: snapshot["event_sequence"])

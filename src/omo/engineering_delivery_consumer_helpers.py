@@ -596,7 +596,11 @@ def build_engineering_delivery_shadow_observer(
                     raise EngineeringDeliveryConsumerError("MOS projection is missing structured value isolation")
         qualifying = []
         for record in records:
-            snapshot = project_workflow_run(workflow_events, str(record["workflow_run_id"]))
+            snapshot = project_workflow_run(
+                workflow_events,
+                str(record["workflow_run_id"]),
+                legacy_event_ids={str(item.get("event_id")) for item in workflow_events},
+            )
             evidence = snapshot.get("evidence", {}).get(f"external:engineering-delivery:{record['delivery_id']}")
             source_feedback = next(
                 (item for item in feedback_records if item.get("feedback_id") == record["source_feedback_id"]),

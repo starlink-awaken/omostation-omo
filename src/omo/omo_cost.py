@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """OMO cost CLI — LLM token usage and cost estimation.
 
-Reads cost records from ~/.runtime/data/llm_cost.jsonl.
+Reads cost records from ``<code_root>/runtime/data/llm_cost.jsonl`` by default.
+``RUNTIME_HOME`` can explicitly override the runtime root.
 Records written by llm-gateway hook in providers/base.py.
 """
 
@@ -13,7 +14,16 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-COST_FILE = Path(os.environ.get("RUNTIME_HOME", str(Path.home() / "runtime"))) / "data" / "llm_cost.jsonl"
+from omo.omo_paths import runtime_data_dir
+
+# Compatibility snapshot for callers that imported the historical constant.
+# ``_cost_file`` is used by the CLI so runtime env changes are observed.
+COST_FILE = runtime_data_dir() / "llm_cost.jsonl"
+
+
+def _cost_file() -> Path:
+    return runtime_data_dir() / "llm_cost.jsonl"
+
 
 # Approximate cost per 1K tokens (USD), updated 2026-06
 MODEL_COST_MAP: dict[str, dict[str, float]] = {
@@ -66,15 +76,16 @@ def _estimate_cost(model: str, input_tokens: int, output_tokens: int) -> float:
 
 def cmd_cost_estimate(period_days: int, model_filter: str | None) -> int:
     """Estimate LLM costs over a period."""
-    if not COST_FILE.exists():
+    cost_file = _cost_file()
+    if not cost_file.exists():
         print("ℹ️  No cost data available. LLM calls are not being logged.")
         print("   To enable: ensure llm-gateway writes to:")
-        print(f"   {COST_FILE}")
+        print(f"   {cost_file}")
         return 0
 
     cutoff = datetime.now(UTC) - timedelta(days=period_days)
     records = []
-    for line in COST_FILE.read_text().strip().split("\n"):
+    for line in cost_file.read_text().strip().split("\n"):
         if not line.strip():
             continue
         try:

@@ -576,3 +576,45 @@ def test_governance_cli_ingress_uses_workspace_root_not_subrepo_cwd(tmp_path: Pa
     payload = _load_yaml(goals_file)
     assert any(goal["id"] == "BET-ROOT-1" for goal in payload["goals"])
     assert not (subrepo / ".omo" / "_delivery" / "ingress" / "registry.yaml").exists()
+
+
+def test_promotion_apply_propagates_approver_and_approval_time(tmp_path: Path):
+    target = tmp_path / ".omo" / "workers" / "runs" / "promotion-approval.yaml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        """version: 1\napproval_id: promotion-approval\ntask_id: TASK-1\napproval_status: requested\napproval_scope: task.promote_apply\nrequested_at: 2026-05-31T07:00:00Z\napproved_at: null\nexpires_at: null\napprover: null\nrefs:\n  task_ref: .omo/tasks/planned/TASK-1.yaml\n  readiness_ref: .omo/workers/promotion/readiness.yaml\n""",
+        encoding="utf-8",
+    )
+    proposal = propose_truth_mutation(
+        tmp_path,
+        {
+            "id": "promotion-approval-proposal",
+            "title": "Approve promotion",
+            "operation_level": "L2",
+            "requested_by": "principal:creator",
+            "target": {"plane": "truth", "kind": "yaml_file", "ref": ".omo/workers/runs/promotion-approval.yaml"},
+            "changes": {"set": {"approval_status": "granted"}},
+            "change_summary": ["grant promotion approval"],
+            "impact": {"blast_radius": "low", "touches": [".omo/workers/runs/promotion-approval.yaml"]},
+            "verification_plan": ["read back approval identity"],
+            "rollback_plan": ["restore requested state"],
+            "secret_refs": [],
+            "trace_id": "trace-promotion-approval",
+        },
+        now="2026-05-31T07:01:00Z",
+    )
+    approve_truth_mutation(
+        tmp_path,
+        proposal["id"],
+        approver="principal:creator",
+        now="2026-05-31T07:02:00Z",
+        signature_ref=".omo/workers/runs/promotion-approval.yaml.sig",
+        signer_identity="genesis-creator",
+        signed_payload_digest="sha256:" + "0" * 64,
+    )
+    apply_truth_mutation(tmp_path, proposal["id"], now="2026-05-31T07:03:00Z")
+    payload = _load_yaml(target)
+    assert payload["approval_status"] == "granted"
+    assert payload["approver"] == "principal:creator"
+    assert payload["approved_at"] == "2026-05-31T07:02:00Z"
+    assert payload["signer_identity"] == "genesis-creator"

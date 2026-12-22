@@ -77,15 +77,35 @@ def _contains_secret_like_value(value: object) -> bool:
     return False
 
 
-def approve_truth_mutation(root: Path, proposal_id: str, approver: str, now: str) -> dict:
+def approve_truth_mutation(
+    root: Path,
+    proposal_id: str,
+    approver: str,
+    now: str,
+    *,
+    signature_ref: str | None = None,
+    signer_identity: str | None = None,
+    signed_payload_digest: str | None = None,
+) -> dict:
     proposal_path = _proposal_path(root, proposal_id)
     proposal = _load_yaml(proposal_path)
     if proposal.get("status") != "proposed":
         raise ValueError(f"proposal {proposal_id} must be proposed before approve")
 
+    target = _load_yaml(root / proposal["target"]["ref"])
+    if target.get("approval_scope") == "task.promote_apply":
+        if not all((signature_ref, signer_identity, signed_payload_digest)):
+            raise ValueError("promotion approval requires detached signature metadata")
+
     proposal["status"] = "approved"
     proposal["approved_at"] = now
     proposal["approved_by"] = approver
+    if signature_ref is not None:
+        proposal["signature_ref"] = signature_ref
+    if signer_identity is not None:
+        proposal["signer_identity"] = signer_identity
+    if signed_payload_digest is not None:
+        proposal["signed_payload_digest"] = signed_payload_digest
     write_yaml_atomic(proposal_path, proposal)
     return proposal
 
@@ -100,6 +120,25 @@ def apply_truth_mutation(root: Path, proposal_id: str, now: str) -> dict:
     target = _load_yaml(target_path)
     changes = proposal.get("changes", {}).get("set", {})
     target.update(changes)
+    # Promotion approval targets need the identity and timestamp that were
+    # recorded by the approve step. Copying only approval_status would make
+    # the live approval appear granted while losing who approved it and when.
+    if target.get("approval_scope") == "task.promote_apply" and target.get("task_id"):
+        approved_by = proposal.get("approved_by")
+        approved_at = proposal.get("approved_at")
+        if not isinstance(approved_by, str) or not approved_by.strip():
+            raise ValueError("promotion approval proposal is missing approved_by")
+        if not isinstance(approved_at, str) or not approved_at.strip():
+            raise ValueError("promotion approval proposal is missing approved_at")
+        target["approver"] = approved_by
+        target["approved_at"] = approved_at
+        if isinstance(proposal.get("expires_at"), str) and proposal["expires_at"].strip():
+            target["expires_at"] = proposal["expires_at"]
+        for field in ("signature_ref", "signer_identity", "signed_payload_digest"):
+            value = proposal.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"promotion approval proposal is missing {field}")
+            target[field] = value
     write_yaml_atomic(target_path, target)
 
     delivery_dir = root / ".omo" / "_delivery" / "task-center" / "proposals" / proposal_id
@@ -161,6 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     approve_parser = subparsers.add_parser("approve")
     approve_parser.add_argument("proposal_id")
     approve_parser.add_argument("--approver", required=True)
+    approve_parser.add_argument("--signature-ref")
+    approve_parser.add_argument("--signer-identity")
+    approve_parser.add_argument("--signed-payload-digest")
     approve_parser.add_argument("--now")
 
     apply_parser = subparsers.add_parser("apply")
@@ -208,7 +250,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "approve":
-        result = approve_truth_mutation(root, args.proposal_id, approver=args.approver, now=args.now or _utc_now())
+        result = approve_truth_mutation(
+            root,
+            args.proposal_id,
+            approver=args.approver,
+            now=args.now or _utc_now(),
+            signature_ref=args.signature_ref,
+            signer_identity=args.signer_identity,
+            signed_payload_digest=args.signed_payload_digest,
+        )
         print(f"approved {result['id']} status={result['status']}")
         return 0
 

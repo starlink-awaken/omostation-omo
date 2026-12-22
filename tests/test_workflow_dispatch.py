@@ -305,6 +305,7 @@ def test_admit_requested_workflow_preserves_exact_capability_identity(
 
 def test_admit_workflow_accepts_same_task_promotion_approval_ref(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     approval_ref = ".omo/workers/runs/promotion-approval.yaml"
     _task(tmp_path, approval_ref=approval_ref)
@@ -321,12 +322,17 @@ def test_admit_workflow_accepts_same_task_promotion_approval_ref(
                 "task_id": "TASK-MESH-1",
                 "approval_status": "granted",
                 "approval_scope": "task.promote_apply",
+                "approved_at": "2026-08-01T09:00:00+00:00",
+                "approver": "principal:creator",
                 "refs": {"task_ref": ".omo/tasks/planned/TASK-MESH-1.yaml"},
             },
             sort_keys=False,
         ),
         encoding="utf-8",
     )
+    from omo import workflow_dispatch_helpers
+
+    monkeypatch.setattr(workflow_dispatch_helpers, "_verify_approval_signature", lambda *_args: None)
 
     admitted = admit_workflow(
         tmp_path,
@@ -338,6 +344,191 @@ def test_admit_workflow_accepts_same_task_promotion_approval_ref(
 
     assert admitted["approval"]["status"] == "granted"
     assert admitted["approval"]["scope"] == "task.promote_apply"
+
+
+def test_admit_requested_workflow_accepts_promotion_approval_created_for_planned_task(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    approval_ref = ".omo/workers/runs/promotion-approval.yaml"
+    _task(tmp_path, approval_ref=approval_ref)
+    task_path = tmp_path / ".omo" / "tasks" / "active" / "TASK-MESH-1.yaml"
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task["human_approval_required"] = True
+    task["risk_level"] = "L2"
+    task_path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    approval_path = tmp_path / approval_ref
+    approval_path.parent.mkdir(parents=True, exist_ok=True)
+    approval_path.write_text(
+        yaml.safe_dump(
+            {
+                "approval_id": "promotion-approval-requested-1",
+                "task_id": "TASK-MESH-1",
+                "approval_status": "granted",
+                "approval_scope": "task.promote_apply",
+                "approved_at": "2026-08-01T09:00:00+00:00",
+                "approver": "principal:creator",
+                "refs": {"task_ref": ".omo/tasks/planned/TASK-MESH-1.yaml"},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    from omo import workflow_dispatch_helpers
+
+    monkeypatch.setattr(workflow_dispatch_helpers, "_verify_approval_signature", lambda *_args: None)
+    store = WorkflowMeshStore(tmp_path / ".omo")
+    store.append(
+        new_workflow_event(
+            "WorkflowRequested",
+            "run-promotion-active-alias",
+            producer="test",
+            idempotency_key="run-promotion-active-alias:requested",
+            payload={
+                "task_id": "TASK-MESH-1",
+                "task_ref": ".omo/tasks/active/TASK-MESH-1.yaml",
+            },
+        )
+    )
+
+    admitted = admit_requested_workflow(
+        tmp_path,
+        workflow_run_id="run-promotion-active-alias",
+        backend="runtime",
+        required_capabilities=["runtime"],
+        capability_health=_health(),
+    )
+
+    assert admitted["status"] == "admitted"
+    assert admitted["approval"]["scope"] == "task.promote_apply"
+
+
+def test_admit_requested_workflow_rejects_conflicting_planned_task_payload(
+    tmp_path: Path,
+) -> None:
+    approval_ref = ".omo/workers/runs/promotion-approval.yaml"
+    _task(tmp_path, approval_ref=approval_ref)
+    task_path = tmp_path / ".omo" / "tasks" / "active" / "TASK-MESH-1.yaml"
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task["human_approval_required"] = True
+    task["risk_level"] = "L2"
+    task_path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    planned_path = tmp_path / ".omo" / "tasks" / "planned" / "TASK-MESH-1.yaml"
+    planned_path.parent.mkdir(parents=True, exist_ok=True)
+    conflicting = dict(task)
+    conflicting["title"] = "different payload"
+    planned_path.write_text(yaml.safe_dump(conflicting, sort_keys=False), encoding="utf-8")
+    approval_path = tmp_path / approval_ref
+    approval_path.parent.mkdir(parents=True, exist_ok=True)
+    approval_path.write_text(
+        yaml.safe_dump(
+            {
+                "approval_id": "promotion-approval-conflict",
+                "task_id": "TASK-MESH-1",
+                "approval_status": "granted",
+                "approval_scope": "task.promote_apply",
+                "approved_at": "2026-08-01T09:00:00+00:00",
+                "approver": "principal:creator",
+                "refs": {"task_ref": ".omo/tasks/planned/TASK-MESH-1.yaml"},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    store = WorkflowMeshStore(tmp_path / ".omo")
+    store.append(
+        new_workflow_event(
+            "WorkflowRequested",
+            "run-promotion-conflict",
+            producer="test",
+            idempotency_key="run-promotion-conflict:requested",
+            payload={"task_id": "TASK-MESH-1", "task_ref": ".omo/tasks/active/TASK-MESH-1.yaml"},
+        )
+    )
+
+    with pytest.raises(WorkflowDispatchError, match="payloads conflict"):
+        admit_requested_workflow(
+            tmp_path,
+            workflow_run_id="run-promotion-conflict",
+            backend="runtime",
+            required_capabilities=["runtime"],
+            capability_health=_health(),
+        )
+
+
+def test_admit_workflow_rejects_symlinked_promotion_approval(tmp_path: Path) -> None:
+    approval_ref = ".omo/workers/runs/promotion-approval.yaml"
+    _task(tmp_path, approval_ref=approval_ref)
+    task_path = tmp_path / ".omo" / "tasks" / "active" / "TASK-MESH-1.yaml"
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task["human_approval_required"] = True
+    task["risk_level"] = "L2"
+    task_path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    approval_path = tmp_path / approval_ref
+    approval_path.parent.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / ".omo" / "workers" / "runs" / "approval-target.yaml"
+    target.write_text(
+        yaml.safe_dump(
+            {
+                "approval_id": "symlinked-approval",
+                "task_id": "TASK-MESH-1",
+                "approval_status": "granted",
+                "approval_scope": "task.promote_apply",
+                "approved_at": "2026-08-01T09:00:00+00:00",
+                "approver": "principal:creator",
+                "refs": {"task_ref": ".omo/tasks/active/TASK-MESH-1.yaml"},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    approval_path.symlink_to(target)
+
+    with pytest.raises(WorkflowDispatchError, match="regular file"):
+        admit_workflow(
+            tmp_path,
+            task_id="TASK-MESH-1",
+            backend="runtime",
+            required_capabilities=["runtime"],
+            capability_health=_health(),
+        )
+
+
+def test_admit_workflow_rejects_future_promotion_approval(tmp_path: Path) -> None:
+    approval_ref = ".omo/workers/runs/promotion-approval.yaml"
+    _task(tmp_path, approval_ref=approval_ref)
+    task_path = tmp_path / ".omo" / "tasks" / "active" / "TASK-MESH-1.yaml"
+    task = yaml.safe_load(task_path.read_text(encoding="utf-8"))
+    task["human_approval_required"] = True
+    task["risk_level"] = "L2"
+    task_path.write_text(yaml.safe_dump(task, sort_keys=False), encoding="utf-8")
+    approval_path = tmp_path / approval_ref
+    approval_path.parent.mkdir(parents=True, exist_ok=True)
+    approval_path.write_text(
+        yaml.safe_dump(
+            {
+                "approval_id": "future-approval",
+                "task_id": "TASK-MESH-1",
+                "approval_status": "granted",
+                "approval_scope": "task.promote_apply",
+                "approved_at": "2099-01-01T00:00:00+00:00",
+                "approver": "principal:creator",
+                "refs": {"task_ref": ".omo/tasks/active/TASK-MESH-1.yaml"},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(WorkflowDispatchError, match="in the future"):
+        admit_workflow(
+            tmp_path,
+            task_id="TASK-MESH-1",
+            backend="runtime",
+            required_capabilities=["runtime"],
+            capability_health=_health(),
+            now="2026-12-21T10:30:00+00:00",
+        )
 
 
 def test_admit_workflow_fails_closed_for_unhealthy_capability(tmp_path: Path) -> None:
