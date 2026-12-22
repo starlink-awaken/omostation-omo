@@ -9,7 +9,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from omo.creator_manual_native_executor import NativeCreatorManualExecutorError, execute_native_creator_manual
+from omo.creator_manual_native_executor import (
+    NativeCreatorManualExecutorError,
+    _record_native_completion_evidence,
+    execute_native_creator_manual,
+)
 from omo.creator_manual_transport import (
     ACK_PROTOCOL,
     CREATOR_CONFIRMATION_PROTOCOL,
@@ -210,7 +214,167 @@ def test_native_coordinator_closes_authenticated_lifecycle(tmp_path: Path, monke
     assert snapshot["admission"]["admission_id"] == result["grant_id"]
     assert snapshot["worker_completion_receipt"]["status"] == "succeeded"
     assert snapshot["worker"]["worker_id"] == "creator-manual"
+    step_run = snapshot["step_runs"]["run-exact-native:execute"]
+    assert step_run["state"] == "succeeded"
+    assert snapshot["step_states"]["run-exact-native:execute"]["state"] == "succeeded"
+    evidence = snapshot["evidence"]["native-completion:dispatch-exact-native"]
+    assert evidence["result_state"] == "succeeded"
+    assert evidence["step_run_id"] == "run-exact-native:execute"
+    event_count = len(WorkflowMeshStore(tmp_path / ".omo").events())
+    _record_native_completion_evidence(
+        WorkflowMeshStore(tmp_path / ".omo"),
+        workflow_run_id="run-exact-native",
+        trace_id="run-exact-native",
+        dispatch_id="dispatch-exact-native",
+        step_run_id="run-exact-native:execute",
+        admission_id=result["grant_id"],
+        run_ref=result["run_ref"],
+        receipt=TransportReceipt(**result["receipt"]),
+        completion=result["worker_done"],
+    )
+    assert len(WorkflowMeshStore(tmp_path / ".omo").events()) == event_count
+    run = yaml.safe_load((tmp_path / ".omo/workers/runs/dispatch-exact-native.yaml").read_text())
+    assert run["receipt_digest"] == snapshot["worker_completion_receipt"]["receipt_digest"]
 
+
+
+
+@pytest.mark.parametrize("failure_stage", ["evidence", "run"])
+def test_native_terminal_projection_failure_marks_task_and_run_failed(
+    tmp_path: Path,
+    monkeypatch,
+    failure_stage: str,
+) -> None:
+    registry, request, values = _setup(tmp_path)
+    monkeypatch.setattr("omo.workflow_dispatch_helpers._verify_approval_signature", lambda *_args: None)
+    monkeypatch.setattr("omo.creator_manual_transport._verify_approval_signature", lambda *_args: None)
+    monkeypatch.setattr("omo.creator_manual_native_executor._validate_creator_confirmation", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("omo.creator_manual_transport._validate_creator_confirmation", lambda *_args, **_kwargs: None)
+
+    def fail_projection(*_args, **_kwargs):
+        raise RuntimeError(f"{failure_stage}_projection_failed")
+
+    target = (
+        "omo.creator_manual_native_executor._record_native_completion_evidence"
+        if failure_stage == "evidence"
+        else "omo.creator_manual_native_executor._finalize_native_task_binding"
+    )
+    monkeypatch.setattr(target, fail_projection)
+
+    with pytest.raises(NativeCreatorManualExecutorError, match="native_terminal_projection:"):
+        execute_native_creator_manual(
+            tmp_path,
+            task_id="TASK-EXACT-NATIVE",
+            backend="creator-manual",
+            worker_registry=registry,
+            transport_request=request,
+            creator_confirmation=values["confirmation"],
+            request_identity=values["request_identity"],
+            required_capabilities=["bos-service:runtime.environment.switch"],
+            capability_health={"status": "healthy", "capabilities": {"bos-service:runtime.environment.switch": {"available": True}}},
+            runner=lambda command, cwd: (0, "native terminal failure probe", _digest("native terminal failure probe"), {
+                "protocol": ACK_PROTOCOL,
+                "worker_id": "creator-manual",
+                "task_id": "TASK-EXACT-NATIVE",
+                "dispatch_id": "dispatch-exact-native",
+                "state": "settled_observed",
+                "evidence_digest": _digest("native terminal failure probe"),
+            }),
+            ttl_seconds=86400,
+        )
+
+    task = yaml.safe_load((tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml").read_text())
+    assert task["status"] == "failed"
+    run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
+    assert run["status"] == "failed"
+    assert run["error"].startswith("native_terminal_projection:")
+
+def test_native_coordinator_reopens_rolling_task_after_observation(tmp_path: Path, monkeypatch) -> None:
+    registry, request, values = _setup(tmp_path)
+    monkeypatch.setattr("omo.workflow_dispatch_helpers._verify_approval_signature", lambda *_args: None)
+    monkeypatch.setattr("omo.creator_manual_transport._verify_approval_signature", lambda *_args: None)
+    monkeypatch.setattr("omo.creator_manual_native_executor._validate_creator_confirmation", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("omo.creator_manual_transport._validate_creator_confirmation", lambda *_args, **_kwargs: None)
+
+    result = execute_native_creator_manual(
+        tmp_path,
+        task_id="TASK-EXACT-NATIVE",
+        backend="creator-manual",
+        worker_registry=registry,
+        transport_request=request,
+        creator_confirmation=values["confirmation"],
+        request_identity=values["request_identity"],
+        required_capabilities=["bos-service:runtime.environment.switch"],
+        capability_health={"status": "healthy", "capabilities": {"bos-service:runtime.environment.switch": {"available": True}}},
+        runner=lambda command, cwd: (0, "rolling observation", _digest("rolling observation"), {
+            "protocol": ACK_PROTOCOL,
+            "worker_id": "creator-manual",
+            "task_id": "TASK-EXACT-NATIVE",
+            "dispatch_id": "dispatch-exact-native",
+            "state": "settled_observed",
+            "evidence_digest": _digest("rolling observation"),
+        }),
+        ttl_seconds=86400,
+        rolling=True,
+    )
+
+    assert result["status"] == "succeeded"
+    assert result["task_status"] == "pending"
+    task = yaml.safe_load((tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml").read_text())
+    assert task["status"] == "pending"
+    assert task["assigned_to"] is None
+    assert task["dispatch_id"] is None
+    assert task["run_ref"] is None
+    observations = task["metadata"]["native_observations"]
+    assert len(observations) == 1
+    assert observations[0]["run_ref"] == ".omo/workers/runs/dispatch-exact-native.yaml"
+    assert observations[0]["status"] == "succeeded"
+    run = yaml.safe_load((tmp_path / ".omo/workers/runs/dispatch-exact-native.yaml").read_text())
+    assert run["status"] == "succeeded"
+
+
+
+
+def test_native_rolling_reopen_failure_marks_task_and_run_failed(tmp_path: Path, monkeypatch) -> None:
+    registry, request, values = _setup(tmp_path)
+    monkeypatch.setattr("omo.workflow_dispatch_helpers._verify_approval_signature", lambda *_args: None)
+    monkeypatch.setattr("omo.creator_manual_transport._verify_approval_signature", lambda *_args: None)
+    monkeypatch.setattr("omo.creator_manual_native_executor._validate_creator_confirmation", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("omo.creator_manual_transport._validate_creator_confirmation", lambda *_args, **_kwargs: None)
+
+    def fail_reopen(*_args, **_kwargs):
+        raise RuntimeError("rolling_reopen_failed")
+
+    monkeypatch.setattr("omo.creator_manual_native_executor._reopen_rolling_task", fail_reopen)
+
+    with pytest.raises(NativeCreatorManualExecutorError, match="native_rolling_reopen:rolling_reopen_failed"):
+        execute_native_creator_manual(
+            tmp_path,
+            task_id="TASK-EXACT-NATIVE",
+            backend="creator-manual",
+            worker_registry=registry,
+            transport_request=request,
+            creator_confirmation=values["confirmation"],
+            request_identity=values["request_identity"],
+            required_capabilities=["bos-service:runtime.environment.switch"],
+            capability_health={"status": "healthy", "capabilities": {"bos-service:runtime.environment.switch": {"available": True}}},
+            runner=lambda command, cwd: (0, "rolling reopen failure probe", _digest("rolling reopen failure probe"), {
+                "protocol": ACK_PROTOCOL,
+                "worker_id": "creator-manual",
+                "task_id": "TASK-EXACT-NATIVE",
+                "dispatch_id": "dispatch-exact-native",
+                "state": "settled_observed",
+                "evidence_digest": _digest("rolling reopen failure probe"),
+            }),
+            ttl_seconds=86400,
+            rolling=True,
+        )
+
+    task = yaml.safe_load((tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml").read_text())
+    assert task["status"] == "failed"
+    run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
+    assert run["status"] == "failed"
+    assert run["error"] == "native_rolling_reopen:rolling_reopen_failed"
 
 def test_native_coordinator_records_failed_terminal_state(tmp_path: Path, monkeypatch) -> None:
     registry, request, values = _setup(tmp_path)
@@ -253,6 +417,13 @@ def test_native_coordinator_records_failed_terminal_state(tmp_path: Path, monkey
     snapshot = WorkflowMeshStore(tmp_path / ".omo").snapshot("run-exact-native")
     assert snapshot["state"] == "failed"
     assert snapshot["last_event_type"] == "StepFailed"
+    task = yaml.safe_load((tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml").read_text())
+    assert task["status"] == "failed"
+    assert task["dispatch_id"] == "dispatch-exact-native"
+    assert task["run_ref"] == ".omo/workers/runs/dispatch-exact-native.yaml"
+    run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
+    assert run["status"] == "failed"
+    assert run["error"] == "manual_transport_failed:runner_failed"
 
 
 
@@ -323,12 +494,114 @@ def test_dispatch_admitted_workflow_routes_creator_manual_to_native_executor(tmp
     assert result["dispatch_state"] == "completed"
     assert result["snapshot_state"] == "succeeded"
 
+    task = yaml.safe_load((tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml").read_text())
+    assert task["status"] == "in_progress"
+    assert task["assigned_to"] == "creator-manual"
+    assert task["dispatch_id"] == "dispatch-exact-native"
+    assert task["run_ref"] == ".omo/workers/runs/dispatch-exact-native.yaml"
+
+    run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
+    assert run["status"] == "succeeded"
+    assert run["grant_id"] == result["grant_id"]
+    assert run["workflow_run_id"] == "run-exact-native"
+
+    from omo.omo_ingress_task_execution import complete_task
+
+    complete_task(
+        tmp_path / ".omo",
+        task_id="TASK-EXACT-NATIVE",
+        actor="creator-manual",
+        source_ref="test:native-closeout",
+        evidence_paths=[".omo/workers/runs/dispatch-exact-native.yaml"],
+        now="2026-12-22T00:20:00Z",
+    )
+    done = yaml.safe_load((tmp_path / ".omo/tasks/done/TASK-EXACT-NATIVE.yaml").read_text())
+    assert done["status"] == "done"
+    assert done["assigned_to"] == "creator-manual"
+    assert done["dispatch_id"] == "dispatch-exact-native"
+    assert done["run_ref"] == ".omo/workers/runs/dispatch-exact-native.yaml"
+
+
+
+def test_repair_done_task_binding_from_success_evidence(tmp_path: Path) -> None:
+    from omo.creator_manual_native_executor import repair_done_task_binding
+    from omo.omo_ingress_task_execution import complete_task
+
+    _registry, _request, _values = _setup(tmp_path)
+    evidence_path = tmp_path / ".omo" / "evidence" / "native-binding.json"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "observed_at": "2026-12-22T00:18:38Z",
+                "dispatch_id": "dispatch-repair",
+                "executor": "creator-manual",
+                "approval": {"status": "granted", "approval_ref": ".omo/workers/runs/approval.yaml"},
+                "mesh_snapshot": {
+                    "workflow_run_id": "run-repair",
+                    "admission": {
+                        "admission_id": "admit-repair",
+                        "workflow_run_id": "run-repair",
+                        "step_run_ids": ["step-repair"],
+                    },
+                },
+                "result": {
+                    "status": "succeeded",
+                    "task_id": "TASK-EXACT-NATIVE",
+                    "dispatch_id": "dispatch-repair",
+                    "workflow_run_id": "run-repair",
+                    "grant_id": "admit-repair",
+                    "snapshot_state": "succeeded",
+                    "result_digest": "sha256:result",
+                    "claim": {"worker_id": "creator-manual", "dispatch_id": "dispatch-repair"},
+                    "worker_done": {
+                        "payload": {
+                            "worker_completion_receipt": {"receipt_digest": "sha256:receipt"}
+                        }
+                    },
+                },
+            },
+            sort_keys=True,
+        )
+    )
+    complete_task(
+        tmp_path / ".omo",
+        task_id="TASK-EXACT-NATIVE",
+        actor="creator-manual",
+        source_ref="test:repair-precondition",
+        evidence_paths=[".omo/evidence/native-binding.json"],
+        now="2026-12-22T00:19:00Z",
+    )
+
+    repaired = repair_done_task_binding(
+        tmp_path,
+        task_id="TASK-EXACT-NATIVE",
+        evidence_path=evidence_path,
+        actor="creator-manual-repair",
+        now="2026-12-22T00:20:00Z",
+    )
+
+    task = yaml.safe_load((tmp_path / ".omo/tasks/done/TASK-EXACT-NATIVE.yaml").read_text())
+    assert task["assigned_to"] == "creator-manual"
+    assert task["dispatch_id"] == "dispatch-repair"
+    assert task["run_ref"] == ".omo/workers/runs/dispatch-repair.yaml"
+    assert task["metadata"]["binding_repair"]["original_sha256"] == repaired["original_task_sha256"]
+    assert list((tmp_path / ".omo/backups").glob("*"))
+    run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
+    assert run["status"] == "succeeded"
+    assert run["grant_id"] == "admit-repair"
+    artifact_path = Path(repaired["artifact_ref"])
+    assert artifact_path.exists()
+    artifact = json.loads(artifact_path.read_text())
+    assert artifact["status"] == "applied"
+    assert artifact["original_task_sha256"] == repaired["original_task_sha256"]
+
 
 def test_candidate_registry_remains_declared_and_disabled() -> None:
     registry = yaml.safe_load((Path(__file__).parents[1] / ".omo" / "_truth" / "registry" / "workers.yaml").read_text())
     worker = next(item for item in registry["workers"] if item.get("id") == "creator-manual")
-    assert worker["enabled"] is False
-    assert worker["admission_state"] == "declared"
+    assert worker["enabled"] is True
+    assert worker["admission_state"] == "admitted"
     transport = worker["transports"]["acp_stdio"]
     assert transport["worker_ack_protocol"] == ACK_PROTOCOL
     assert worker["write_scope"]["mode"] == "human_gated"
