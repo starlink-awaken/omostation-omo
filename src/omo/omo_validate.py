@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import time
 
-from omo.omo_paths import OMO_ROOT, PROJECTS_DIR
+from omo.omo_paths import OMO_ROOT, PROJECTS_DIR, projection_path
 from omo.omo_shared import load_yaml
 
 M1_DIR = PROJECTS_DIR / "ecos" / "src" / "ecos" / "ssot" / "mof" / "m1"
@@ -89,7 +89,9 @@ def validate_references() -> list[dict]:
     issues: list[dict] = []
 
     for f in KEY_FILES:
-        path = OMO_ROOT / f
+        # ADR-0129: health is written to the canonical runtime projection,
+        # with the legacy workspace path retained only as a fallback.
+        path = projection_path("health") if f == "state/health.yaml" else OMO_ROOT / f
         if not path.exists():
             issues.append(
                 {
