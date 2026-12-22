@@ -66,7 +66,7 @@ def test_cli_cost_estimate_runs() -> None:
     r = _run(["cost", "estimate", "--period", "7"])
     assert r.returncode == 0, f"stdout={r.stdout!r} stderr={r.stderr!r}"
     # 如果没有成本记录也接受（新环境）
-    if "No cost records" not in r.stdout:
+    if not any(message in r.stdout for message in ("No cost records", "No cost data available")):
         assert "LLM Cost Report" in r.stdout
         assert "Total cost:" in r.stdout
 

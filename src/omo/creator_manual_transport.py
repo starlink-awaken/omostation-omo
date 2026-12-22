@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -134,34 +136,200 @@ def _digest_command(command: Sequence[str]) -> str:
 
 
 def _normalise_write_scope_path(value: str, *, workspace_root: Path) -> str:
-    raw = str(value).replace("\\", "/").strip()
+    """Normalize an in-workspace scope and reject external/symlink escape."""
+    raw = str(value).replace("\\\\", "/").strip()
     if not raw:
         raise CreatorManualTransportError("write_scope_path_invalid")
-    if raw.startswith("/"):
-        candidate = Path(raw)
-        if candidate.is_symlink():
-            raise CreatorManualTransportError("write_scope_path_symlink")
-        candidate = candidate.resolve(strict=False)
-        blocked_root = workspace_root.resolve(strict=True)
-        for blocked in FORBIDDEN_PATHS:
-            blocked_path = (blocked_root / blocked).resolve(strict=False)
-            if (
-                candidate == blocked_path
-                or blocked_path in candidate.parents
-                or candidate in blocked_path.parents
-            ):
-                raise CreatorManualTransportError("write_scope_forbidden_overlap")
-        return str(candidate)
-    path = PurePosixPath(raw)
-    if ".." in path.parts:
+    blocked_root = workspace_root.resolve(strict=True)
+    if not raw.startswith("/") and ".." in PurePosixPath(raw).parts:
         raise CreatorManualTransportError("write_scope_path_escape")
-    return path.as_posix().rstrip("/") or "."
+    lexical = Path(raw) if raw.startswith("/") else blocked_root / PurePosixPath(raw)
+    cursor = blocked_root if not raw.startswith("/") else Path(lexical.anchor)
+    try:
+        parts = lexical.relative_to(blocked_root).parts if not raw.startswith("/") else lexical.parts[1:]
+    except ValueError as exc:
+        raise CreatorManualTransportError("write_scope_path_escape") from exc
+    for part in parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise CreatorManualTransportError("write_scope_path_symlink")
+    candidate = lexical.resolve(strict=False)
+    try:
+        candidate.relative_to(blocked_root)
+    except ValueError as exc:
+        raise CreatorManualTransportError("write_scope_path_escape") from exc
+    for blocked in FORBIDDEN_PATHS:
+        blocked_path = (blocked_root / blocked).resolve(strict=False)
+        if (
+            candidate == blocked_path
+            or blocked_path in candidate.parents
+            or candidate in blocked_path.parents
+        ):
+            raise CreatorManualTransportError("write_scope_forbidden_overlap")
+    if raw.startswith("/"):
+        return str(candidate)
+    return candidate.relative_to(blocked_root).as_posix().rstrip("/") or "."
 
 
 def _path_overlaps(left: str, right: str) -> bool:
     a = PurePosixPath(left).parts
     b = PurePosixPath(right).parts
     return a == b or (len(a) < len(b) and b[: len(a)] == a) or (len(b) < len(a) and a[: len(b)] == b)
+
+
+def _project_root(root: Path) -> Path:
+    """Resolve a checkout root from either OMO or governed-workspace layout."""
+    if (root / "src" / "omo").is_dir():
+        return root
+    candidate = root / "projects" / "omo"
+    if (candidate / "src" / "omo").is_dir():
+        return candidate
+    raise CreatorManualTransportError("omo_src_layout_missing")
+
+
+def _resolve_scope_path(value: str, *, root: Path) -> Path:
+    path = Path(value)
+    return (path if path.is_absolute() else root / path).resolve(strict=False)
+
+
+def _scope_allows(path: Path, *, root: Path, allowed: Sequence[str]) -> bool:
+    candidate = path.resolve(strict=False)
+    for value in allowed:
+        permitted = _resolve_scope_path(value, root=root)
+        if candidate == permitted or permitted in candidate.parents:
+            return True
+    return False
+
+
+def _scope_contains_symlink(root: Path, allowed: Sequence[str]) -> bool:
+    for value in allowed:
+        scope = _resolve_scope_path(value, root=root)
+        if not scope.exists():
+            continue
+        if scope.is_symlink():
+            return True
+        if scope.is_dir():
+            for current, dirs, files in os.walk(scope, followlinks=False):
+                current_path = Path(current)
+                if any((current_path / name).is_symlink() for name in dirs + files):
+                    return True
+    return False
+
+
+def _command_write_targets(command: Sequence[str]) -> list[str]:
+    """Extract literal write targets from common write forms and inline Python."""
+    targets: list[str] = []
+    executable = Path(str(command[0])).name if command else ""
+    write_commands = {"touch", "mkdir", "mkdirs", "rm", "rmdir", "install", "tee", "cp", "mv"}
+    if executable in write_commands:
+        values = [str(item) for item in command[1:] if not str(item).startswith("-")]
+        if executable in {"cp", "mv"}:
+            values = values[-1:]
+        targets.extend(values)
+    markers = (
+        "write_text(",
+        "write_bytes(",
+        "open(",
+        "unlink(",
+        "remove(",
+        "rename(",
+        "replace(",
+        "mkdir(",
+        "makedirs(",
+    )
+    patterns = (
+        r"Path\(\s*['\"]([^'\"]+)['\"]\s*\)\.(?:write_text|write_bytes|unlink|mkdir|rmdir)",
+        r"(?:open|unlink|remove|rename|replace|mkdir|makedirs)\(\s*['\"]([^'\"]+)['\"]",
+    )
+    for arg in command:
+        text = str(arg)
+        if any(marker in text for marker in markers):
+            for pattern in patterns:
+                targets.extend(re.findall(pattern, text))
+    return targets
+
+
+def _validate_command_write_targets(
+    command: Sequence[str],
+    *,
+    root: Path,
+    allowed: Sequence[str],
+) -> None:
+    for target in _command_write_targets(command):
+        if target in {"w", "wb", "a", "ab", "x", "xb"}:
+            continue
+        candidate = _resolve_scope_path(target, root=root)
+        if not _scope_allows(candidate, root=root, allowed=allowed):
+            raise CreatorManualTransportError("provider_command_write_scope_violation")
+
+
+def _snapshot_tree(root: Path) -> dict[Path, tuple[str, bytes]]:
+    """Snapshot only the governed workspace, whose scope is validated first."""
+    snapshot: dict[Path, tuple[str, bytes]] = {}
+    if not root.is_dir():
+        return snapshot
+    for current, dirs, files in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        dirs[:] = list(dirs)
+        for name in dirs:
+            path = current_path / name
+            try:
+                if path.is_symlink():
+                    snapshot[path] = ("symlink", os.readlink(path).encode("utf-8"))
+                else:
+                    snapshot[path] = ("dir", b"")
+            except OSError:
+                continue
+        for name in files:
+            path = current_path / name
+            try:
+                if path.is_symlink():
+                    snapshot[path] = ("symlink", os.readlink(path).encode("utf-8"))
+                else:
+                    snapshot[path] = ("file", path.read_bytes())
+            except OSError:
+                continue
+    return snapshot
+
+
+def _symlink_escapes_scope(
+    snapshot: Mapping[Path, tuple[str, bytes]],
+    *,
+    root: Path,
+    allowed: Sequence[str],
+) -> list[Path]:
+    escapes: list[Path] = []
+    for path, (kind, raw_target) in snapshot.items():
+        if kind != "symlink":
+            continue
+        target = Path(raw_target.decode("utf-8"))
+        resolved = (target if target.is_absolute() else path.parent / target).resolve(strict=False)
+        if not _scope_allows(resolved, root=root, allowed=allowed):
+            escapes.append(path)
+    return escapes
+
+
+def _restore_tree_snapshot(root: Path, snapshot: Mapping[Path, tuple[str, bytes]], current: Mapping[Path, tuple[str, bytes]]) -> None:
+    changed = set(snapshot) | set(current)
+    for path in sorted(changed, key=lambda item: len(item.parts), reverse=True):
+        old = snapshot.get(path)
+        new = current.get(path)
+        if old == new:
+            continue
+        if path.exists() or path.is_symlink():
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            else:
+                path.unlink(missing_ok=True)
+        if old is None:
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if old[0] == "symlink":
+            path.symlink_to(old[1].decode("utf-8"))
+        elif old[0] == "dir":
+            path.mkdir(parents=True, exist_ok=True)
+        else:
+            path.write_bytes(old[1])
 
 
 def _has_omo_src_layout(root: Path) -> bool:
@@ -184,12 +352,16 @@ def build_omo_cli_command(workspace_root: Path, *args: str) -> tuple[str, ...]:
     root = Path(workspace_root).expanduser()
     if not root.is_absolute() or root.is_symlink() or not root.is_dir():
         raise CreatorManualTransportError("workspace_root_invalid")
-    if not _has_omo_src_layout(root):
-        raise CreatorManualTransportError("omo_src_layout_missing")
-    return ("uv", "run", "--project", str(root), "--frozen", "omo", *map(str, args))
+    project_root = _project_root(root)
+    return ("uv", "run", "--project", str(project_root), "--frozen", "omo", *map(str, args))
 
 
-def _validate_command(command: Sequence[str]) -> tuple[str, ...]:
+def _validate_command(
+    command: Sequence[str],
+    *,
+    root: Path | None = None,
+    allowed: Sequence[str] = (),
+) -> tuple[str, ...]:
     argv = tuple(str(arg) for arg in command)
     if not argv or any(not arg for arg in argv):
         raise CreatorManualTransportError("provider_command_missing")
@@ -197,6 +369,8 @@ def _validate_command(command: Sequence[str]) -> tuple[str, ...]:
         raise CreatorManualTransportError("legacy_supervisor_path_unsupported")
     if any(token in arg for arg in argv for token in ("&&", "||", ";", "|", ">", "<")):
         raise CreatorManualTransportError("provider_command_shell_syntax_forbidden")
+    if root is not None:
+        _validate_command_write_targets(argv, root=root, allowed=allowed)
     return argv
 
 
@@ -398,18 +572,17 @@ class CreatorManualTransport:
             raise CreatorManualTransportError("dispatch_identity_missing")
         if not isinstance(request.prompt_digest, str) or not request.prompt_digest.startswith("sha256:"):
             raise CreatorManualTransportError("prompt_digest_invalid")
-        command = _validate_command(request.command)
         allowed = tuple(
             _normalise_write_scope_path(value, workspace_root=root)
             for value in request.allowed_write_paths
         )
-        forbidden = tuple(
-            _normalise_write_scope_path(value, workspace_root=root)
-            for value in FORBIDDEN_PATHS
-        )
+        command = _validate_command(request.command, root=root, allowed=allowed)
+        forbidden = tuple(PurePosixPath(value).as_posix() for value in FORBIDDEN_PATHS)
         for candidate in allowed:
             if any(_path_overlaps(candidate, blocked) for blocked in forbidden):
                 raise CreatorManualTransportError("write_scope_forbidden_overlap")
+        if _scope_contains_symlink(root, allowed):
+            raise CreatorManualTransportError("write_scope_path_symlink")
         _validate_approval(request, now=self._now())
         return root, command, _digest_command(command)
 
@@ -470,7 +643,56 @@ class CreatorManualTransport:
                     "error": "sandbox_runner_required",
                 }
             )
+        allowed = tuple(
+            _normalise_write_scope_path(value, workspace_root=root)
+            for value in self.request.allowed_write_paths
+        )
+        if _scope_contains_symlink(root, allowed):
+            return TransportReceipt(
+                **{
+                    **prepared.as_dict(),
+                    "state": FAILED,
+                    "human_action_required": False,
+                    "error": "provider_write_scope_symlink",
+                }
+            )
+        before_snapshot = _snapshot_tree(root)
         return_code, output, evidence_digest, ack = runner(command, root)
+        after_snapshot = _snapshot_tree(root)
+        changed_paths = [
+            path for path in set(before_snapshot) | set(after_snapshot)
+            if before_snapshot.get(path) != after_snapshot.get(path)
+        ]
+        out_of_scope = [
+            path for path in changed_paths
+            if not _scope_allows(path, root=root, allowed=allowed)
+        ]
+        created_symlinks = [
+            path for path in changed_paths
+            if after_snapshot.get(path, ("", b""))[0] == "symlink"
+        ]
+        symlink_escapes = _symlink_escapes_scope(
+            after_snapshot,
+            root=root,
+            allowed=allowed,
+        )
+        if out_of_scope or created_symlinks or symlink_escapes:
+            _restore_tree_snapshot(root, before_snapshot, after_snapshot)
+            error = (
+                "provider_write_scope_violation:external_symlink_target_not_rollbackable"
+                if symlink_escapes
+                else "provider_write_scope_violation"
+            )
+            return TransportReceipt(
+                **{
+                    **prepared.as_dict(),
+                    "state": FAILED,
+                    "human_action_required": False,
+                    "return_code": return_code,
+                    "error": error,
+                    "evidence_digest": _digest(output),
+                }
+            )
         output_digest = _digest(output)
         if evidence_digest != output_digest:
             return TransportReceipt(

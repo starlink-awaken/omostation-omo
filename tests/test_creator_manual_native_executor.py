@@ -11,6 +11,7 @@ import yaml
 
 from omo.creator_manual_native_executor import (
     NativeCreatorManualExecutorError,
+    _persist_native_task_binding,
     _record_native_completion_evidence,
     execute_native_creator_manual,
 )
@@ -237,6 +238,71 @@ def test_native_coordinator_closes_authenticated_lifecycle(tmp_path: Path, monke
     assert run["receipt_digest"] == snapshot["worker_completion_receipt"]["receipt_digest"]
 
 
+def test_native_binding_rolls_back_when_run_write_fails(tmp_path: Path, monkeypatch) -> None:
+    import omo.creator_manual_native_executor as native_executor
+
+    _setup(tmp_path)
+    task_path = tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml"
+    original = task_path.read_bytes()
+    real_write = native_executor.write_yaml_atomic
+
+    def fail_run(path, payload):
+        if path.name == "dispatch-atomic-failure.yaml":
+            raise OSError("injected run write failure")
+        return real_write(path, payload)
+
+    monkeypatch.setattr(native_executor, "write_yaml_atomic", fail_run)
+    with pytest.raises(OSError, match="injected run write failure"):
+        _persist_native_task_binding(
+            tmp_path,
+            omo_dir=".omo",
+            task_id="TASK-EXACT-NATIVE",
+            worker_id="creator-manual",
+            dispatch_id="dispatch-atomic-failure",
+            workflow_run_id="run-atomic-failure",
+            admission_id="admit-atomic-failure",
+            step_run_id="step-atomic-failure",
+            now="2026-12-22T00:20:00Z",
+        )
+    assert task_path.read_bytes() == original
+    assert not (tmp_path / ".omo/workers/runs/dispatch-atomic-failure.yaml").exists()
+
+
+def test_native_binding_reports_rollback_failure(tmp_path: Path, monkeypatch) -> None:
+    import omo.creator_manual_native_executor as native_executor
+
+    _setup(tmp_path)
+    task_path = tmp_path / ".omo/tasks/active/TASK-EXACT-NATIVE.yaml"
+    real_write = native_executor.write_yaml_atomic
+
+    def fail_run(path, payload):
+        if path.name == "dispatch-rollback-failure.yaml":
+            raise OSError("injected run write failure")
+        return real_write(path, payload)
+
+    monkeypatch.setattr(native_executor, "write_yaml_atomic", fail_run)
+    original_write_bytes = Path.write_bytes
+
+    def fail_restore(path, data):
+        if path == task_path:
+            raise OSError("injected rollback failure")
+        return original_write_bytes(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", fail_restore)
+    with pytest.raises(NativeCreatorManualExecutorError, match="rollback_failed:injected rollback failure"):
+        _persist_native_task_binding(
+            tmp_path,
+            omo_dir=".omo",
+            task_id="TASK-EXACT-NATIVE",
+            worker_id="creator-manual",
+            dispatch_id="dispatch-rollback-failure",
+            workflow_run_id="run-rollback-failure",
+            admission_id="admit-rollback-failure",
+            step_run_id="step-rollback-failure",
+            now="2026-12-22T00:20:00Z",
+        )
+
+
 
 
 @pytest.mark.parametrize("failure_stage", ["evidence", "run"])
@@ -288,6 +354,9 @@ def test_native_terminal_projection_failure_marks_task_and_run_failed(
     run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
     assert run["status"] == "failed"
     assert run["error"].startswith("native_terminal_projection:")
+    snapshot = WorkflowMeshStore(tmp_path / ".omo").snapshot("run-exact-native")
+    assert snapshot["state"] == "failed"
+    assert snapshot["last_event_type"] == "WorkflowFailed"
 
 def test_native_coordinator_reopens_rolling_task_after_observation(tmp_path: Path, monkeypatch) -> None:
     registry, request, values = _setup(tmp_path)
@@ -375,6 +444,9 @@ def test_native_rolling_reopen_failure_marks_task_and_run_failed(tmp_path: Path,
     run = yaml.safe_load((tmp_path / task["run_ref"]).read_text())
     assert run["status"] == "failed"
     assert run["error"] == "native_rolling_reopen:rolling_reopen_failed"
+    snapshot = WorkflowMeshStore(tmp_path / ".omo").snapshot("run-exact-native")
+    assert snapshot["state"] == "failed"
+    assert snapshot["last_event_type"] == "WorkflowFailed"
 
 def test_native_coordinator_records_failed_terminal_state(tmp_path: Path, monkeypatch) -> None:
     registry, request, values = _setup(tmp_path)
@@ -595,6 +667,134 @@ def test_repair_done_task_binding_from_success_evidence(tmp_path: Path) -> None:
     artifact = json.loads(artifact_path.read_text())
     assert artifact["status"] == "applied"
     assert artifact["original_task_sha256"] == repaired["original_task_sha256"]
+
+
+def test_repair_done_task_binding_validates_before_new_run_write(tmp_path: Path, monkeypatch) -> None:
+    import omo.creator_manual_native_executor as native_executor
+    from omo.creator_manual_native_executor import repair_done_task_binding
+    from omo.omo_ingress_task_execution import complete_task
+
+    _registry, _request, _values = _setup(tmp_path)
+    evidence_path = tmp_path / ".omo" / "evidence" / "native-binding-invalid.json"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "observed_at": "2026-12-22T00:18:38Z",
+                "dispatch_id": "dispatch-repair-invalid",
+                "executor": "creator-manual",
+                "approval": {"status": "granted", "approval_ref": ".omo/workers/runs/approval.yaml"},
+                "mesh_snapshot": {
+                    "workflow_run_id": "run-repair-invalid",
+                    "admission": {
+                        "admission_id": "admit-repair-invalid",
+                        "workflow_run_id": "run-repair-invalid",
+                        "step_run_ids": ["step-repair-invalid"],
+                    },
+                },
+                "result": {
+                    "status": "succeeded",
+                    "task_id": "TASK-EXACT-NATIVE",
+                    "dispatch_id": "dispatch-repair-invalid",
+                    "workflow_run_id": "run-repair-invalid",
+                    "grant_id": "admit-repair-invalid",
+                    "snapshot_state": "succeeded",
+                    "result_digest": "sha256:result",
+                    "claim": {"worker_id": "creator-manual", "dispatch_id": "dispatch-repair-invalid"},
+                    "worker_done": {"payload": {"worker_completion_receipt": {"receipt_digest": "sha256:receipt"}}},
+                },
+            },
+            sort_keys=True,
+        )
+    )
+    complete_task(
+        tmp_path / ".omo",
+        task_id="TASK-EXACT-NATIVE",
+        actor="creator-manual",
+        source_ref="test:repair-invalid-precondition",
+        evidence_paths=[".omo/evidence/native-binding-invalid.json"],
+        now="2026-12-22T00:19:00Z",
+    )
+    task_path = tmp_path / ".omo/tasks/done/TASK-EXACT-NATIVE.yaml"
+    original_bytes = task_path.read_bytes()
+    monkeypatch.setattr(native_executor, "validate_task_data", lambda *_args, **_kwargs: ["forced_invalid"])
+
+    with pytest.raises(NativeCreatorManualExecutorError, match="invalid repaired task"):
+        repair_done_task_binding(
+            tmp_path,
+            task_id="TASK-EXACT-NATIVE",
+            evidence_path=evidence_path,
+            actor="creator-manual-repair",
+            now="2026-12-22T00:20:00Z",
+        )
+
+    assert task_path.read_bytes() == original_bytes
+    assert not (tmp_path / ".omo/workers/runs/dispatch-repair-invalid.yaml").exists()
+    assert not list((tmp_path / ".omo/backups").glob("*"))
+
+
+def test_repair_done_task_binding_rolls_back_when_artifact_write_fails(tmp_path: Path, monkeypatch) -> None:
+    import omo.creator_manual_native_executor as native_executor
+    from omo.creator_manual_native_executor import repair_done_task_binding
+    from omo.omo_ingress_task_execution import complete_task
+
+    _setup(tmp_path)
+    evidence_path = tmp_path / ".omo/evidence/native-binding-failure.json"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(json.dumps({
+        "observed_at": "2026-12-22T00:18:38Z",
+        "dispatch_id": "dispatch-repair-failure",
+        "executor": "creator-manual",
+        "approval": {"status": "granted", "approval_ref": ".omo/workers/runs/approval.yaml"},
+        "mesh_snapshot": {
+            "workflow_run_id": "run-repair-failure",
+            "admission": {
+                "admission_id": "admit-repair-failure",
+                "workflow_run_id": "run-repair-failure",
+                "step_run_ids": ["step-repair-failure"],
+            },
+        },
+        "result": {
+            "status": "succeeded",
+            "task_id": "TASK-EXACT-NATIVE",
+            "dispatch_id": "dispatch-repair-failure",
+            "workflow_run_id": "run-repair-failure",
+            "grant_id": "admit-repair-failure",
+            "snapshot_state": "succeeded",
+            "result_digest": "sha256:result",
+            "claim": {"worker_id": "creator-manual", "dispatch_id": "dispatch-repair-failure"},
+            "worker_done": {"payload": {"worker_completion_receipt": {"receipt_digest": "sha256:receipt"}}},
+        },
+    }))
+    complete_task(
+        tmp_path / ".omo",
+        task_id="TASK-EXACT-NATIVE",
+        actor="creator-manual",
+        source_ref="test:repair-write-failure",
+        evidence_paths=[".omo/evidence/native-binding-failure.json"],
+        now="2026-12-22T00:19:00Z",
+    )
+    task_path = tmp_path / ".omo/tasks/done/TASK-EXACT-NATIVE.yaml"
+    original = task_path.read_bytes()
+    real_write = native_executor.write_text_atomic
+
+    def fail_artifact(path, payload):
+        if path.name.endswith("native-binding-repair-20261222T002000Z.json"):
+            raise OSError("injected artifact write failure")
+        return real_write(path, payload)
+
+    monkeypatch.setattr(native_executor, "write_text_atomic", fail_artifact)
+    with pytest.raises(OSError, match="injected artifact write failure"):
+        repair_done_task_binding(
+            tmp_path,
+            task_id="TASK-EXACT-NATIVE",
+            evidence_path=evidence_path,
+            actor="creator-manual-repair",
+            now="2026-12-22T00:20:00Z",
+        )
+    assert task_path.read_bytes() == original
+    assert not list((tmp_path / ".omo/backups").glob("*"))
+    assert not list((tmp_path / ".omo/evidence").glob("*native-binding-repair*"))
 
 
 def test_candidate_registry_remains_declared_and_disabled() -> None:

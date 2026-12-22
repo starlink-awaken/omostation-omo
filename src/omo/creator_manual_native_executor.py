@@ -13,7 +13,9 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+import yaml
 
 from .creator_manual_transport import (
     SETTLED_OBSERVED,
@@ -58,6 +60,34 @@ def _requirements(required_capabilities: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
+def _transactional_writes(entries: Sequence[tuple[Path, Callable[[], None]]]) -> None:
+    """Apply several atomic writers and fail closed if rollback is incomplete."""
+    originals = {
+        path: path.read_bytes() if path.exists() else None
+        for path, _writer in entries
+    }
+    try:
+        for _path, writer in entries:
+            writer()
+    except Exception as original_error:
+        rollback_errors: list[Exception] = []
+        for path, original in originals.items():
+            try:
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(original)
+            except Exception as rollback_error:
+                rollback_errors.append(rollback_error)
+        if rollback_errors:
+            detail = "; ".join(str(item) for item in rollback_errors)
+            raise NativeCreatorManualExecutorError(
+                f"transaction_write_failed:{original_error}; rollback_failed:{detail}"
+            ) from original_error
+        raise
+
+
 def _record_failure(
     store: WorkflowMeshStore,
     *,
@@ -68,10 +98,43 @@ def _record_failure(
     admission_id: str,
     error: str,
 ) -> None:
-    """Close a partially written lifecycle honestly when a later gate fails."""
+    """Close a partial lifecycle, compensating a previously succeeded Mesh run."""
     snapshot = store.snapshot(workflow_run_id)
     state = snapshot.get("state")
-    if state in {"failed", "cancelled", "closed", "succeeded"}:
+    if state in {"failed", "cancelled", "closed"}:
+        return
+    if state == "succeeded":
+        store.append(
+            new_workflow_event(
+                "CompensationStarted",
+                workflow_run_id,
+                trace_id=trace_id,
+                producer=worker_id,
+                idempotency_key=f"{workflow_run_id}:native-compensation-start",
+                payload={
+                    "step_run_id": step_run_id,
+                    "step_name": "execute",
+                    "admission_id": admission_id,
+                    "reason": error,
+                },
+            )
+        )
+        store.append(
+            new_workflow_event(
+                "WorkflowFailed",
+                workflow_run_id,
+                trace_id=trace_id,
+                producer=worker_id,
+                idempotency_key=f"{workflow_run_id}:native-terminal-failure",
+                payload={
+                    "error": error,
+                    "worker_id": worker_id,
+                    "step_run_id": step_run_id,
+                    "admission_id": admission_id,
+                    "terminal_projection": True,
+                },
+            )
+        )
         return
     if state == "running":
         event_type = "StepFailed"
@@ -159,8 +222,12 @@ def _persist_native_task_binding(
             "started_at": timestamp,
             "approval_ref": task.get("approval_ref"),
         }
-        write_yaml_atomic(task_path, task)
-        write_yaml_atomic(run_path, run_payload)
+        _transactional_writes(
+            (
+                (task_path, lambda: write_yaml_atomic(task_path, task)),
+                (run_path, lambda: write_yaml_atomic(run_path, run_payload)),
+            )
+        )
     return run_path, run_ref
 
 
@@ -266,8 +333,12 @@ def _finalize_native_task_failure(
         run["status"] = "failed"
         run["completed_at"] = timestamp
         run["error"] = error
-        write_yaml_atomic(task_path, task)
-        write_yaml_atomic(run_path, run)
+        _transactional_writes(
+            (
+                (task_path, lambda: write_yaml_atomic(task_path, task)),
+                (run_path, lambda: write_yaml_atomic(run_path, run)),
+            )
+        )
 
 
 def _reopen_rolling_task(
@@ -415,8 +486,6 @@ def repair_done_task_binding(
             for field in ("task_id", "dispatch_id", "workflow_run_id", "admission_id", "step_run_id"):
                 if existing_run.get(field) != expected_run[field]:
                     raise NativeCreatorManualExecutorError(f"existing_run_{field}_mismatch")
-        else:
-            write_yaml_atomic(run_path, expected_run)
 
         repaired = dict(task)
         repaired["assigned_to"] = worker_id
@@ -445,9 +514,9 @@ def repair_done_task_binding(
         if errors:
             raise NativeCreatorManualExecutorError("invalid repaired task: " + "; ".join(errors))
 
-        write_text_atomic(backup_path, original_bytes.decode("utf-8"))
-        write_yaml_atomic(task_path, repaired)
-        after_sha = hashlib.sha256(task_path.read_bytes()).hexdigest()
+        after_sha = hashlib.sha256(
+            yaml.safe_dump(repaired, sort_keys=False, allow_unicode=True).encode("utf-8")
+        ).hexdigest()
         artifact = {
             "schema": "omo-native-binding-repair/v1",
             "status": "applied",
@@ -462,7 +531,18 @@ def repair_done_task_binding(
             "repaired_task_sha256": after_sha,
             "binding": expected_run,
         }
-        write_text_atomic(artifact_path, json.dumps(artifact, ensure_ascii=False, indent=2) + "\n")
+        _transactional_writes(
+            (
+                (backup_path, lambda: write_text_atomic(backup_path, original_bytes.decode("utf-8"))),
+                (task_path, lambda: write_yaml_atomic(task_path, repaired)),
+                *(
+                    ((run_path, lambda: write_yaml_atomic(run_path, expected_run)),)
+                    if existing_run is None
+                    else ()
+                ),
+                (artifact_path, lambda: write_text_atomic(artifact_path, json.dumps(artifact, ensure_ascii=False, indent=2) + "\n")),
+            )
+        )
     return {**artifact, "artifact_ref": str(artifact_path)}
 
 
@@ -718,6 +798,15 @@ def execute_native_creator_manual(
             )
         except Exception as finalize_exc:
             error = f"{error}; binding_finalize:{finalize_exc}"
+        _record_failure(
+            store,
+            workflow_run_id=workflow_run_id,
+            trace_id=trace_id,
+            worker_id=transport_request.worker_id,
+            step_run_id=step_run_id,
+            admission_id=admission_id,
+            error=error,
+        )
         raise NativeCreatorManualExecutorError(error) from exc
     if rolling:
         receipt_digest = (completion.get("payload") or {}).get("worker_completion_receipt", {}).get("receipt_digest")
@@ -745,6 +834,15 @@ def execute_native_creator_manual(
                 )
             except Exception as finalize_exc:
                 error = f"{error}; binding_finalize:{finalize_exc}"
+            _record_failure(
+                store,
+                workflow_run_id=workflow_run_id,
+                trace_id=trace_id,
+                worker_id=transport_request.worker_id,
+                step_run_id=step_run_id,
+                admission_id=admission_id,
+                error=error,
+            )
             raise NativeCreatorManualExecutorError(error) from exc
     return {
         "status": "succeeded",

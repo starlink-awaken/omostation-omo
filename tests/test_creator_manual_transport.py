@@ -121,7 +121,7 @@ def test_build_omo_cli_command_uses_src_layout_and_never_legacy_supervisor(tmp_p
 def test_build_omo_cli_command_accepts_governed_workspace_root(tmp_path: Path) -> None:
     (tmp_path / "projects" / "omo" / "src" / "omo").mkdir(parents=True)
     command = build_omo_cli_command(tmp_path, "worker", "status")
-    assert command[:6] == ("uv", "run", "--project", str(tmp_path), "--frozen", "omo")
+    assert command[:6] == ("uv", "run", "--project", str(tmp_path / "projects" / "omo"), "--frozen", "omo")
     assert command[-2:] == ("worker", "status")
 
 
@@ -152,14 +152,83 @@ def test_forbidden_path_overlap_is_rejected(tmp_path: Path) -> None:
         transport.prepare()
 
 
-def test_absolute_external_write_scope_is_allowed_but_omo_state_is_not(tmp_path: Path) -> None:
+def test_absolute_external_write_scope_is_rejected_and_omo_state_is_not(tmp_path: Path) -> None:
     external = tmp_path.parent / "world-genesis" / ".venv"
     request = _request(tmp_path, allowed_write_paths=(str(external),))
-    assert CreatorManualTransport(request, now=lambda: NOW).prepare().state == AWAITING_HUMAN_ACTION
+    with pytest.raises(CreatorManualTransportError, match="write_scope_path_escape"):
+        CreatorManualTransport(request, now=lambda: NOW).prepare()
 
     forbidden = _request(tmp_path, allowed_write_paths=(str(tmp_path / ".omo" / "state"),))
     with pytest.raises(CreatorManualTransportError, match="write_scope_forbidden_overlap"):
         CreatorManualTransport(forbidden, now=lambda: NOW).prepare()
+
+
+def test_symlink_inside_allowed_scope_is_rejected(tmp_path: Path) -> None:
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    outside = tmp_path.parent / "outside-target"
+    outside.mkdir()
+    (reports / "escape").symlink_to(outside, target_is_directory=True)
+    request = _request(tmp_path, allowed_write_paths=("reports/",))
+    with pytest.raises(CreatorManualTransportError, match="write_scope_path_symlink|provider_write_scope_symlink"):
+        CreatorManualTransport(request, now=lambda: NOW).prepare()
+
+
+def test_runner_scope_guard_rejects_new_symlink(tmp_path: Path, creator_signing_material: Path) -> None:
+    request = _request(tmp_path)
+    link = tmp_path / "reports" / "new-escape"
+
+    def runner(_command, _cwd):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(tmp_path.parent)
+        return 0, "ok", _digest("ok"), {
+            "protocol": ACK_PROTOCOL,
+            "worker_id": "creator-manual",
+            "task_id": "TASK-1",
+            "dispatch_id": "DISPATCH-1",
+            "state": SETTLED_OBSERVED,
+            "evidence_digest": _digest("ok"),
+        }
+
+    receipt = CreatorManualTransport(request, now=lambda: NOW).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material),
+        runner=runner,
+    )
+    assert receipt.state == FAILED
+    assert receipt.error.startswith("provider_write_scope_violation")
+    assert not link.exists()
+
+
+def test_runner_symlink_escape_rejects_but_does_not_claim_external_rollback(
+    tmp_path: Path,
+    creator_signing_material: Path,
+) -> None:
+    request = _request(tmp_path)
+    outside = tmp_path.parent / "outside-symlink-target.txt"
+    link = tmp_path / "reports" / "escape"
+
+    def runner(_command, _cwd):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside)
+        link.write_text("external side effect")
+        return 0, "ok", _digest("ok"), {
+            "protocol": ACK_PROTOCOL,
+            "worker_id": "creator-manual",
+            "task_id": "TASK-1",
+            "dispatch_id": "DISPATCH-1",
+            "state": SETTLED_OBSERVED,
+            "evidence_digest": _digest("ok"),
+        }
+
+    receipt = CreatorManualTransport(request, now=lambda: NOW).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material),
+        runner=runner,
+    )
+    assert receipt.state == FAILED
+    assert receipt.error == "provider_write_scope_violation:external_symlink_target_not_rollbackable"
+    assert not link.exists()
+    assert outside.exists()
+    assert outside.read_text() == "external side effect"
 
 
 def test_expired_or_revoked_approval_is_rejected(tmp_path: Path) -> None:
@@ -318,3 +387,38 @@ def test_origin_ack_must_bind_runner_output_digest(tmp_path: Path, creator_signi
     receipt = _transport(tmp_path).execute(confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner)
     assert receipt.state == FAILED
     assert receipt.error == "worker_origin_ack_evidence_mismatch"
+
+
+def test_runner_scope_guard_rejects_inline_write_outside_allowed_path(tmp_path: Path, creator_signing_material: Path) -> None:
+    request = _request(
+        tmp_path,
+        command=("python3", "-c", "Path('secret.txt').write_text('x')"),
+    )
+    calls: list[tuple] = []
+    with pytest.raises(CreatorManualTransportError, match="provider_command_write_scope_violation"):
+        CreatorManualTransport(request, now=lambda: NOW).prepare()
+    assert calls == []
+
+
+def test_runner_scope_guard_rolls_back_observed_out_of_scope_write(tmp_path: Path, creator_signing_material: Path) -> None:
+    request = _request(tmp_path)
+    outside = tmp_path / "private.txt"
+
+    def runner(_command, _cwd):
+        outside.write_text("must be rolled back")
+        return 0, "ok", _digest("ok"), {
+            "protocol": ACK_PROTOCOL,
+            "worker_id": "creator-manual",
+            "task_id": "TASK-1",
+            "dispatch_id": "DISPATCH-1",
+            "state": SETTLED_OBSERVED,
+            "evidence_digest": _digest("ok"),
+        }
+
+    receipt = CreatorManualTransport(request, now=lambda: NOW).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material),
+        runner=runner,
+    )
+    assert receipt.state == FAILED
+    assert receipt.error == "provider_write_scope_violation"
+    assert not outside.exists()

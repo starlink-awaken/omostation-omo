@@ -18,9 +18,12 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from omo.omo_paths import code_root, state_root
+from omo.omo_paths import code_root, runtime_data_dir, state_root
 
-RUNTIME_DATA = Path(os.environ.get("RUNTIME_HOME", str(Path.home() / "runtime"))) / "data"
+# Compatibility snapshot for callers that imported the historical constant.
+# Operational paths use ``runtime_data_dir()`` below so env changes after
+# import are respected.
+RUNTIME_DATA = runtime_data_dir()
 
 
 def knowledge_dir() -> Path:
@@ -33,7 +36,7 @@ def knowledge_dir() -> Path:
 
 
 def _kei_audit_path() -> Path:
-    return RUNTIME_DATA / "kei_audit.jsonl"
+    return runtime_data_dir() / "kei_audit.jsonl"
 
 
 def _execution_log_path() -> Path:
@@ -60,7 +63,7 @@ def _execution_log_path() -> Path:
 
 
 def _taskobject_log_path() -> Path:
-    return RUNTIME_DATA.parent / "taskobject_envelopes.jsonl"
+    return runtime_data_dir().parent / "taskobject_envelopes.jsonl"
 
 
 def _knowledge_log_paths() -> list[Path]:

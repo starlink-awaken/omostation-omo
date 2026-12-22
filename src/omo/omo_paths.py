@@ -81,6 +81,20 @@ def code_root() -> Path:
     return WORKSPACE_ROOT
 
 
+def runtime_data_dir() -> Path:
+    """Return the runtime data directory, resolving overrides at call time.
+
+    ``RUNTIME_HOME`` remains the explicit runtime-root override.  Without it,
+    runtime data belongs to the current OMO code root so library consumers and
+    installed checkouts read the same files as the live runtime.  Resolving the
+    environment on every call avoids import-time path drift in long-lived
+    processes and tests that change their runtime profile.
+    """
+    declared = os.environ.get("RUNTIME_HOME")
+    runtime_root = Path(declared).expanduser().absolute() if declared else code_root() / "runtime"
+    return runtime_root / "data"
+
+
 def state_root() -> Path:
     """运行态写入根, **每次调用读 env** —— STATE_ROOT 常量做不到的一件事 (BET-Y2Q4-T10-233)。
 

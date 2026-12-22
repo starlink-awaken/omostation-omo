@@ -13,11 +13,17 @@ import os
 import sys
 from pathlib import Path
 
-from omo.omo_paths import OMO_ROOT
+from omo.omo_paths import OMO_ROOT, runtime_data_dir
 from omo.omo_shared import load_yaml
 
 OMO_DIR = Path(os.environ.get("OMO_DIR", str(OMO_ROOT)))
 _OMO_DASHBOARD_API_KEY = os.environ.get("OMO_DASHBOARD_API_KEY", "")
+
+
+def _omo_dir() -> Path:
+    """Resolve the dashboard governance root at call time."""
+    declared = os.environ.get("OMO_DIR")
+    return Path(declared).expanduser().absolute() if declared else OMO_ROOT
 
 
 def _load_json(path: Path) -> dict:
@@ -29,11 +35,12 @@ def _load_json(path: Path) -> dict:
 
 def _generate_html() -> str:
     """Generate single-page HTML dashboard (no framework, no build step)."""
-    system = _load_json(OMO_DIR / "state" / "system.yaml")
-    health = _load_json(OMO_DIR / "state" / "system_health.yaml")
-    debt = _load_json(OMO_DIR / "debt" / "dashboard" / "current.yaml")
+    omo_dir = _omo_dir()
+    system = _load_json(omo_dir / "state" / "system.yaml")
+    health = _load_json(omo_dir / "state" / "system_health.yaml")
+    debt = _load_json(omo_dir / "debt" / "dashboard" / "current.yaml")
     try:
-        kei = Path(os.environ.get("RUNTIME_HOME", str(Path.home() / "runtime"))) / "data" / "kei_audit.jsonl"
+        kei = runtime_data_dir() / "kei_audit.jsonl"
         kei_lines = len(kei.read_text().strip().split("\n")) if kei.exists() else 0
     except Exception:  # defensive fallback
         kei_lines = 0

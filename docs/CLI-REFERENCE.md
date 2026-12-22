@@ -156,6 +156,11 @@ Worker 调度
 
 ```
 OMO task CLI — list and create governed tasks via OMO ingress.
+
+All task lifecycle subcommands accept `--omo-dir <path>` when the task
+registry lives outside the checkout's default `.omo` root. Use the explicit
+root for isolated worktrees and temporary replay environments to avoid
+reading or writing a different task registry than the one under review.
 ```
 
 ### `omo debt`

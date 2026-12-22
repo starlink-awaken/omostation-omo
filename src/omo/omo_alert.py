@@ -20,9 +20,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from omo.omo_io import AppendOnlyLog
-from omo.omo_paths import code_root, state_root
+from omo.omo_paths import code_root, runtime_data_dir, state_root
 
-KEI_AUDIT = Path(os.environ.get("RUNTIME_HOME", str(Path.home() / "runtime"))) / "data" / "kei_audit.jsonl"
+# Compatibility snapshot for callers that imported the historical constant.
+# ``_kei_audit_path`` is used by the command so runtime env changes are
+# observed after module import.
+KEI_AUDIT = runtime_data_dir() / "kei_audit.jsonl"
+
+
+def _kei_audit_path() -> Path:
+    return runtime_data_dir() / "kei_audit.jsonl"
 
 
 def notify_script() -> Path:
@@ -41,14 +48,15 @@ def alert_log_path() -> Path:
 
 def cmd_alert_check(threshold: int, notify: bool) -> int:
     """Check KEI audit for blocked/failed rates exceeding threshold."""
-    if not KEI_AUDIT.exists():
+    kei_audit = _kei_audit_path()
+    if not kei_audit.exists():
         print("ℹ️  No KEI audit data")
         return 0
 
     # Round 4: 用 AppendOnlyLog.since 替代手写 read_text + 时间过滤 (8 行 → 2 行)
     now = datetime.now(UTC)
     one_hour_ago = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    recent = AppendOnlyLog(KEI_AUDIT).since(one_hour_ago)
+    recent = AppendOnlyLog(kei_audit).since(one_hour_ago)
 
     blocked = [r for r in recent if r.get("status") == "blocked"]
     failed = [r for r in recent if r.get("status") == "fail"]
