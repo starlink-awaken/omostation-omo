@@ -118,6 +118,13 @@ def test_build_omo_cli_command_uses_src_layout_and_never_legacy_supervisor(tmp_p
     assert command[-2:] == ("worker", "status")
 
 
+def test_build_omo_cli_command_accepts_governed_workspace_root(tmp_path: Path) -> None:
+    (tmp_path / "projects" / "omo" / "src" / "omo").mkdir(parents=True)
+    command = build_omo_cli_command(tmp_path, "worker", "status")
+    assert command[:6] == ("uv", "run", "--project", str(tmp_path), "--frozen", "omo")
+    assert command[-2:] == ("worker", "status")
+
+
 def test_build_omo_cli_command_rejects_missing_src_layout(tmp_path: Path) -> None:
     with pytest.raises(CreatorManualTransportError, match="omo_src_layout_missing"):
         build_omo_cli_command(tmp_path)
