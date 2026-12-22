@@ -62,10 +62,7 @@ def _requirements(required_capabilities: Sequence[str]) -> list[str]:
 
 def _transactional_writes(entries: Sequence[tuple[Path, Callable[[], None]]]) -> None:
     """Apply several atomic writers and fail closed if rollback is incomplete."""
-    originals = {
-        path: path.read_bytes() if path.exists() else None
-        for path, _writer in entries
-    }
+    originals = {path: path.read_bytes() if path.exists() else None for path, _writer in entries}
     try:
         for _path, writer in entries:
             writer()
@@ -249,10 +246,7 @@ def _finalize_native_task_binding(
         worker_done = result.get("worker_done") or {}
         worker_payload = worker_done.get("payload") or {}
         completion_receipt = worker_payload.get("worker_completion_receipt") or {}
-        payload["receipt_digest"] = (
-            worker_done.get("receipt_digest")
-            or completion_receipt.get("receipt_digest")
-        )
+        payload["receipt_digest"] = worker_done.get("receipt_digest") or completion_receipt.get("receipt_digest")
         payload["snapshot_state"] = result.get("snapshot_state")
         write_yaml_atomic(run_path, payload)
 
@@ -453,8 +447,12 @@ def repair_done_task_binding(
     timestamp = now or datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     run_ref = f"{Path(omo_dir) / 'workers' / 'runs' / f'{dispatch_id}.yaml'}"
     run_path = root / run_ref
-    backup_path = omo_path / "backups" / f"{task_id}-native-binding-before-{timestamp.replace(':', '').replace('-', '')}.yaml"
-    artifact_path = omo_path / "evidence" / f"{task_id}-native-binding-repair-{timestamp.replace(':', '').replace('-', '')}.json"
+    backup_path = (
+        omo_path / "backups" / f"{task_id}-native-binding-before-{timestamp.replace(':', '').replace('-', '')}.yaml"
+    )
+    artifact_path = (
+        omo_path / "evidence" / f"{task_id}-native-binding-repair-{timestamp.replace(':', '').replace('-', '')}.json"
+    )
 
     with fcntl_lock(_lock_path(omo_path)):
         original_bytes = task_path.read_bytes()
@@ -478,7 +476,10 @@ def repair_done_task_binding(
             "grant_id": admission_id,
             "approval_ref": approval_ref,
             "result_digest": result.get("result_digest"),
-            "receipt_digest": (result.get("worker_done") or {}).get("payload", {}).get("worker_completion_receipt", {}).get("receipt_digest"),
+            "receipt_digest": (result.get("worker_done") or {})
+            .get("payload", {})
+            .get("worker_completion_receipt", {})
+            .get("receipt_digest"),
             "snapshot_state": result.get("snapshot_state"),
             "completed_at": evidence.get("observed_at"),
         }
@@ -535,12 +536,11 @@ def repair_done_task_binding(
             (
                 (backup_path, lambda: write_text_atomic(backup_path, original_bytes.decode("utf-8"))),
                 (task_path, lambda: write_yaml_atomic(task_path, repaired)),
-                *(
-                    ((run_path, lambda: write_yaml_atomic(run_path, expected_run)),)
-                    if existing_run is None
-                    else ()
+                *(((run_path, lambda: write_yaml_atomic(run_path, expected_run)),) if existing_run is None else ()),
+                (
+                    artifact_path,
+                    lambda: write_text_atomic(artifact_path, json.dumps(artifact, ensure_ascii=False, indent=2) + "\n"),
                 ),
-                (artifact_path, lambda: write_text_atomic(artifact_path, json.dumps(artifact, ensure_ascii=False, indent=2) + "\n")),
             )
         )
     return {**artifact, "artifact_ref": str(artifact_path)}

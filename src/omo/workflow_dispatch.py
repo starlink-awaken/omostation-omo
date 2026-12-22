@@ -101,7 +101,10 @@ def _validated_exact_dispatch_identity(
             raise WorkflowDispatchError(f"exact request identity {field} is invalid")
     if not isinstance(exact_identity.get("packet_id"), str) or not exact_identity["packet_id"].startswith("WP-"):
         raise WorkflowDispatchError("exact request identity packet_id is invalid")
-    if not isinstance(exact_identity.get("packet_hash"), str) or _SHA256_REF_RE.fullmatch(exact_identity["packet_hash"]) is None:
+    if (
+        not isinstance(exact_identity.get("packet_hash"), str)
+        or _SHA256_REF_RE.fullmatch(exact_identity["packet_hash"]) is None
+    ):
         raise WorkflowDispatchError("exact request identity packet_hash is invalid")
     try:
         canonical_requirements = validate_capability_requirements(exact_identity.get("capability_requirements"))
@@ -871,11 +874,7 @@ def admit_workflow(
         prior = store.snapshot(run_id)
         if prior.get("state") != "unknown":
             prior_admission = prior.get("admission")
-            prior_policy_digest = (
-                prior_admission.get("policy_digest")
-                if isinstance(prior_admission, Mapping)
-                else None
-            )
+            prior_policy_digest = prior_admission.get("policy_digest") if isinstance(prior_admission, Mapping) else None
             if (
                 prior.get("state") == "admitted"
                 and prior.get("exact_request_identity") == exact_identity

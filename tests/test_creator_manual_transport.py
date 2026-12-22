@@ -101,7 +101,9 @@ def _confirmation(tmp_path: Path, key: Path) -> dict:
     receipts = tmp_path / "receipts"
     receipts.mkdir(exist_ok=True)
     signature_file = receipts / "confirmation.sig"
-    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", "genesis-omo", str(payload_file)], check=True)
+    subprocess.run(
+        ["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", "genesis-omo", str(payload_file)], check=True
+    )
     payload_file.with_name(payload_file.name + ".sig").replace(signature_file)
     return {
         **payload,
@@ -181,14 +183,19 @@ def test_runner_scope_guard_rejects_new_symlink(tmp_path: Path, creator_signing_
     def runner(_command, _cwd):
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(tmp_path.parent)
-        return 0, "ok", _digest("ok"), {
-            "protocol": ACK_PROTOCOL,
-            "worker_id": "creator-manual",
-            "task_id": "TASK-1",
-            "dispatch_id": "DISPATCH-1",
-            "state": SETTLED_OBSERVED,
-            "evidence_digest": _digest("ok"),
-        }
+        return (
+            0,
+            "ok",
+            _digest("ok"),
+            {
+                "protocol": ACK_PROTOCOL,
+                "worker_id": "creator-manual",
+                "task_id": "TASK-1",
+                "dispatch_id": "DISPATCH-1",
+                "state": SETTLED_OBSERVED,
+                "evidence_digest": _digest("ok"),
+            },
+        )
 
     receipt = CreatorManualTransport(request, now=lambda: NOW).execute(
         confirm=lambda _: _confirmation(tmp_path, creator_signing_material),
@@ -211,14 +218,19 @@ def test_runner_symlink_escape_rejects_but_does_not_claim_external_rollback(
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(outside)
         link.write_text("external side effect")
-        return 0, "ok", _digest("ok"), {
-            "protocol": ACK_PROTOCOL,
-            "worker_id": "creator-manual",
-            "task_id": "TASK-1",
-            "dispatch_id": "DISPATCH-1",
-            "state": SETTLED_OBSERVED,
-            "evidence_digest": _digest("ok"),
-        }
+        return (
+            0,
+            "ok",
+            _digest("ok"),
+            {
+                "protocol": ACK_PROTOCOL,
+                "worker_id": "creator-manual",
+                "task_id": "TASK-1",
+                "dispatch_id": "DISPATCH-1",
+                "state": SETTLED_OBSERVED,
+                "evidence_digest": _digest("ok"),
+            },
+        )
 
     receipt = CreatorManualTransport(request, now=lambda: NOW).execute(
         confirm=lambda _: _confirmation(tmp_path, creator_signing_material),
@@ -266,12 +278,14 @@ def test_confirmed_execution_requires_origin_ack_and_settles(tmp_path: Path, cre
                 "task_id": "TASK-1",
                 "dispatch_id": "DISPATCH-1",
                 "state": SETTLED_OBSERVED,
-            "evidence_digest": _digest("observed output"),
+                "evidence_digest": _digest("observed output"),
             },
         )
 
     _root_path = _root(tmp_path)
-    receipt = _transport(tmp_path).execute(confirm=lambda _item: _confirmation(tmp_path, creator_signing_material), runner=runner)
+    receipt = _transport(tmp_path).execute(
+        confirm=lambda _item: _confirmation(tmp_path, creator_signing_material), runner=runner
+    )
     assert receipt.state == SETTLED_OBSERVED
     assert receipt.human_action_required is False
     assert receipt.ack_protocol == ACK_PROTOCOL
@@ -283,7 +297,9 @@ def test_missing_or_mismatched_origin_ack_fails_closed(tmp_path: Path, creator_s
     def runner(_command, _cwd):
         return 0, "output", _digest("output"), None
 
-    receipt = _transport(tmp_path).execute(confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner)
+    receipt = _transport(tmp_path).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner
+    )
     assert receipt.state == FAILED
     assert receipt.error == "worker_origin_ack_missing"
 
@@ -302,7 +318,9 @@ def test_missing_or_mismatched_origin_ack_fails_closed(tmp_path: Path, creator_s
             },
         )
 
-    receipt = _transport(tmp_path).execute(confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=wrong_ack)
+    receipt = _transport(tmp_path).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=wrong_ack
+    )
     assert receipt.state == FAILED
     assert receipt.error == "worker_origin_ack_scope_mismatch"
 
@@ -319,18 +337,22 @@ def test_nonzero_provider_is_failed_even_with_ack(tmp_path: Path, creator_signin
                 "task_id": "TASK-1",
                 "dispatch_id": "DISPATCH-1",
                 "state": FAILED,
-            "evidence_digest": _digest("failed"),
+                "evidence_digest": _digest("failed"),
             },
         )
 
-    receipt = _transport(tmp_path).execute(confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner)
+    receipt = _transport(tmp_path).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner
+    )
     assert receipt.state == FAILED
     assert receipt.return_code == 7
     assert receipt.error == "provider_failed_or_ack_not_settled"
 
 
 def test_boolean_confirmation_is_rejected_as_unbound(tmp_path: Path) -> None:
-    receipt = _transport(tmp_path).execute(confirm=lambda _: True, runner=lambda *_: (_ for _ in ()).throw(AssertionError()))
+    receipt = _transport(tmp_path).execute(
+        confirm=lambda _: True, runner=lambda *_: (_ for _ in ()).throw(AssertionError())
+    )
     assert receipt.state == FAILED
     assert receipt.error == "human_confirmation_unbound"
 
@@ -346,7 +368,9 @@ def test_tampered_creator_confirmation_fails_before_runner(tmp_path: Path, creat
     assert receipt.error == "creator_confirmation_digest_mismatch"
 
 
-def test_creator_confirmation_rejects_symlinked_signature_parent(tmp_path: Path, creator_signing_material: Path) -> None:
+def test_creator_confirmation_rejects_symlinked_signature_parent(
+    tmp_path: Path, creator_signing_material: Path
+) -> None:
     confirmation = _confirmation(tmp_path, creator_signing_material)
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -384,12 +408,16 @@ def test_origin_ack_must_bind_runner_output_digest(tmp_path: Path, creator_signi
             },
         )
 
-    receipt = _transport(tmp_path).execute(confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner)
+    receipt = _transport(tmp_path).execute(
+        confirm=lambda _: _confirmation(tmp_path, creator_signing_material), runner=runner
+    )
     assert receipt.state == FAILED
     assert receipt.error == "worker_origin_ack_evidence_mismatch"
 
 
-def test_runner_scope_guard_rejects_inline_write_outside_allowed_path(tmp_path: Path, creator_signing_material: Path) -> None:
+def test_runner_scope_guard_rejects_inline_write_outside_allowed_path(
+    tmp_path: Path, creator_signing_material: Path
+) -> None:
     request = _request(
         tmp_path,
         command=("python3", "-c", "Path('secret.txt').write_text('x')"),
@@ -400,20 +428,27 @@ def test_runner_scope_guard_rejects_inline_write_outside_allowed_path(tmp_path: 
     assert calls == []
 
 
-def test_runner_scope_guard_rolls_back_observed_out_of_scope_write(tmp_path: Path, creator_signing_material: Path) -> None:
+def test_runner_scope_guard_rolls_back_observed_out_of_scope_write(
+    tmp_path: Path, creator_signing_material: Path
+) -> None:
     request = _request(tmp_path)
     outside = tmp_path / "private.txt"
 
     def runner(_command, _cwd):
         outside.write_text("must be rolled back")
-        return 0, "ok", _digest("ok"), {
-            "protocol": ACK_PROTOCOL,
-            "worker_id": "creator-manual",
-            "task_id": "TASK-1",
-            "dispatch_id": "DISPATCH-1",
-            "state": SETTLED_OBSERVED,
-            "evidence_digest": _digest("ok"),
-        }
+        return (
+            0,
+            "ok",
+            _digest("ok"),
+            {
+                "protocol": ACK_PROTOCOL,
+                "worker_id": "creator-manual",
+                "task_id": "TASK-1",
+                "dispatch_id": "DISPATCH-1",
+                "state": SETTLED_OBSERVED,
+                "evidence_digest": _digest("ok"),
+            },
+        )
 
     receipt = CreatorManualTransport(request, now=lambda: NOW).execute(
         confirm=lambda _: _confirmation(tmp_path, creator_signing_material),

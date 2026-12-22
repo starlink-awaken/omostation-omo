@@ -24,6 +24,7 @@ COST_FILE = runtime_data_dir() / "llm_cost.jsonl"
 def _cost_file() -> Path:
     return runtime_data_dir() / "llm_cost.jsonl"
 
+
 # Approximate cost per 1K tokens (USD), updated 2026-06
 MODEL_COST_MAP: dict[str, dict[str, float]] = {
     "gpt-4": {"input": 0.03, "output": 0.06},

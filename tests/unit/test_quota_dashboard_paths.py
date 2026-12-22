@@ -47,7 +47,9 @@ def test_quota_refresh_writes_runtime_cache_atomically(monkeypatch, tmp_path: Pa
     def fake_run(command, *, capture_output, text, timeout):
         del capture_output, text, timeout
         if command[:2] == ["models", "list"]:
-            return type("Result", (), {"returncode": 0, "stdout": '[{"id":"demo","input_cost":1.5,"output_cost":2.5}]'})()
+            return type(
+                "Result", (), {"returncode": 0, "stdout": '[{"id":"demo","input_cost":1.5,"output_cost":2.5}]'}
+            )()
         return type("Result", (), {"returncode": 0, "stdout": '{"remaining": 42}'})()
 
     monkeypatch.setattr(refresh_quota_cache.subprocess, "run", fake_run)

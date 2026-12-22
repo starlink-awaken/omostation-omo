@@ -160,11 +160,7 @@ def _normalise_write_scope_path(value: str, *, workspace_root: Path) -> str:
         raise CreatorManualTransportError("write_scope_path_escape") from exc
     for blocked in FORBIDDEN_PATHS:
         blocked_path = (blocked_root / blocked).resolve(strict=False)
-        if (
-            candidate == blocked_path
-            or blocked_path in candidate.parents
-            or candidate in blocked_path.parents
-        ):
+        if candidate == blocked_path or blocked_path in candidate.parents or candidate in blocked_path.parents:
             raise CreatorManualTransportError("write_scope_forbidden_overlap")
     if raw.startswith("/"):
         return str(candidate)
@@ -309,7 +305,9 @@ def _symlink_escapes_scope(
     return escapes
 
 
-def _restore_tree_snapshot(root: Path, snapshot: Mapping[Path, tuple[str, bytes]], current: Mapping[Path, tuple[str, bytes]]) -> None:
+def _restore_tree_snapshot(
+    root: Path, snapshot: Mapping[Path, tuple[str, bytes]], current: Mapping[Path, tuple[str, bytes]]
+) -> None:
     changed = set(snapshot) | set(current)
     for path in sorted(changed, key=lambda item: len(item.parts), reverse=True):
         old = snapshot.get(path)
@@ -573,8 +571,7 @@ class CreatorManualTransport:
         if not isinstance(request.prompt_digest, str) or not request.prompt_digest.startswith("sha256:"):
             raise CreatorManualTransportError("prompt_digest_invalid")
         allowed = tuple(
-            _normalise_write_scope_path(value, workspace_root=root)
-            for value in request.allowed_write_paths
+            _normalise_write_scope_path(value, workspace_root=root) for value in request.allowed_write_paths
         )
         command = _validate_command(request.command, root=root, allowed=allowed)
         forbidden = tuple(PurePosixPath(value).as_posix() for value in FORBIDDEN_PATHS)
@@ -644,8 +641,7 @@ class CreatorManualTransport:
                 }
             )
         allowed = tuple(
-            _normalise_write_scope_path(value, workspace_root=root)
-            for value in self.request.allowed_write_paths
+            _normalise_write_scope_path(value, workspace_root=root) for value in self.request.allowed_write_paths
         )
         if _scope_contains_symlink(root, allowed):
             return TransportReceipt(
@@ -660,17 +656,12 @@ class CreatorManualTransport:
         return_code, output, evidence_digest, ack = runner(command, root)
         after_snapshot = _snapshot_tree(root)
         changed_paths = [
-            path for path in set(before_snapshot) | set(after_snapshot)
+            path
+            for path in set(before_snapshot) | set(after_snapshot)
             if before_snapshot.get(path) != after_snapshot.get(path)
         ]
-        out_of_scope = [
-            path for path in changed_paths
-            if not _scope_allows(path, root=root, allowed=allowed)
-        ]
-        created_symlinks = [
-            path for path in changed_paths
-            if after_snapshot.get(path, ("", b""))[0] == "symlink"
-        ]
+        out_of_scope = [path for path in changed_paths if not _scope_allows(path, root=root, allowed=allowed)]
+        created_symlinks = [path for path in changed_paths if after_snapshot.get(path, ("", b""))[0] == "symlink"]
         symlink_escapes = _symlink_escapes_scope(
             after_snapshot,
             root=root,
@@ -709,7 +700,14 @@ class CreatorManualTransport:
             ack_digest = _validate_origin_ack(self.request, ack)
         except CreatorManualTransportError as exc:
             return TransportReceipt(
-                **{**prepared.as_dict(), "state": FAILED, "human_action_required": False, "return_code": return_code, "error": str(exc), "evidence_digest": evidence_digest}
+                **{
+                    **prepared.as_dict(),
+                    "state": FAILED,
+                    "human_action_required": False,
+                    "return_code": return_code,
+                    "error": str(exc),
+                    "evidence_digest": evidence_digest,
+                }
             )
         if ack_digest != output_digest:
             return TransportReceipt(
@@ -725,7 +723,14 @@ class CreatorManualTransport:
         state = SETTLED_OBSERVED if return_code == 0 and ack.get("state") == SETTLED_OBSERVED else FAILED
         error = None if state == SETTLED_OBSERVED else "provider_failed_or_ack_not_settled"
         return TransportReceipt(
-            **{**prepared.as_dict(), "state": state, "human_action_required": False, "return_code": return_code, "error": error, "evidence_digest": ack_digest}
+            **{
+                **prepared.as_dict(),
+                "state": state,
+                "human_action_required": False,
+                "return_code": return_code,
+                "error": error,
+                "evidence_digest": ack_digest,
+            }
         )
 
 

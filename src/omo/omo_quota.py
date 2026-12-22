@@ -50,9 +50,7 @@ def _trigger_refresh_if_stale() -> None:
         source_root = Path(__file__).resolve().parents[1]
         env = os.environ.copy()
         pythonpath = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = (
-            f"{source_root}{os.pathsep}{pythonpath}" if pythonpath else str(source_root)
-        )
+        env["PYTHONPATH"] = f"{source_root}{os.pathsep}{pythonpath}" if pythonpath else str(source_root)
         subprocess.Popen(
             [sys.executable, str(script_path)],
             start_new_session=True,

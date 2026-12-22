@@ -73,9 +73,9 @@ def test_exact_wrapper_closes_through_ack_and_completion(tmp_path: Path) -> None
             "effect": "effectful",
         }
     ]
-    requirements_digest = "sha256:" + hashlib.sha256(
-        json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    requirements_digest = (
+        "sha256:" + hashlib.sha256(json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
     packet_id = "WP-EXACT-ADAPTER-0123456789abcdef"
     packet_hash = "sha256:" + "a" * 64
     instruction = {
@@ -135,17 +135,11 @@ def test_exact_wrapper_closes_through_ack_and_completion(tmp_path: Path) -> None
     )
     tampered_payload = json.loads(json.dumps(admitted_payload))
     tampered_payload["policy"].pop("backend")
-    tampered_policy_digest = hashlib.sha256(
-        _canonical_admission(tampered_payload["policy"])
-    ).hexdigest()
+    tampered_policy_digest = hashlib.sha256(_canonical_admission(tampered_payload["policy"])).hexdigest()
     tampered_payload["policy_digest"] = tampered_policy_digest
     tampered_payload["admission"]["policy_digest"] = tampered_policy_digest
-    unsigned_admission = {
-        key: value for key, value in tampered_payload["admission"].items() if key != "proof"
-    }
-    tampered_payload["admission"]["proof"] = hashlib.sha256(
-        _canonical_admission(unsigned_admission)
-    ).hexdigest()
+    unsigned_admission = {key: value for key, value in tampered_payload["admission"].items() if key != "proof"}
+    tampered_payload["admission"]["proof"] = hashlib.sha256(_canonical_admission(unsigned_admission)).hexdigest()
     with pytest.raises(WorkflowMeshEventError, match="policy identity mismatch"):
         _validate_admission_payload(
             tampered_payload,
@@ -218,10 +212,12 @@ def test_exact_wrapper_closes_through_ack_and_completion(tmp_path: Path) -> None
 
 def test_live_append_rejects_versionless_exact_admission(tmp_path: Path) -> None:
     _task(tmp_path)
-    requirements = [{"capability_id": "bos-service:runtime.environment.switch", "operation": "invoke", "effect": "effectful"}]
-    requirements_digest = "sha256:" + hashlib.sha256(
-        json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    requirements = [
+        {"capability_id": "bos-service:runtime.environment.switch", "operation": "invoke", "effect": "effectful"}
+    ]
+    requirements_digest = (
+        "sha256:" + hashlib.sha256(json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
     exact = {
         "bet_id": "BET-LIVE-LEGACY-REJECT",
         "workflow_id": "workflow-live-legacy-reject",
@@ -249,11 +245,13 @@ def test_live_append_rejects_versionless_exact_admission(tmp_path: Path) -> None
         },
         "exact_request_discriminator": "agent-workflow-exact/v1",
         "exact_request_identity": exact,
-        "source_receipts": [{
-            "capability_id": requirements[0]["capability_id"],
-            "source_digest": "sha256:" + "c" * 64,
-            "receipt_digest": "sha256:" + "d" * 64,
-        }],
+        "source_receipts": [
+            {
+                "capability_id": requirements[0]["capability_id"],
+                "source_digest": "sha256:" + "c" * 64,
+                "receipt_digest": "sha256:" + "d" * 64,
+            }
+        ],
     }
     packet = admit_workflow(
         tmp_path,
@@ -272,7 +270,10 @@ def test_live_append_rejects_versionless_exact_admission(tmp_path: Path) -> None
     requested_payload["request_identity"]["workflow_run_id"] = run_id
     requested_payload["request_identity"]["correlation_id"] = run_id
     requested_event = new_workflow_event(
-        "WorkflowRequested", run_id, payload=requested_payload, producer="test",
+        "WorkflowRequested",
+        run_id,
+        payload=requested_payload,
+        producer="test",
     )
     payload = json.loads(json.dumps(admitted["payload"]))
     payload["admission"]["workflow_run_id"] = run_id
@@ -293,13 +294,14 @@ def test_live_append_rejects_versionless_exact_admission(tmp_path: Path) -> None
         store.append(new_workflow_event("WorkflowAdmitted", run_id, payload=payload, producer="test"))
 
 
-
 def test_exact_admission_is_idempotent_for_same_identity(tmp_path: Path) -> None:
     _task(tmp_path)
-    requirements = [{"capability_id": "bos-service:runtime.environment.switch", "operation": "invoke", "effect": "effectful"}]
-    requirements_digest = "sha256:" + hashlib.sha256(
-        json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    requirements = [
+        {"capability_id": "bos-service:runtime.environment.switch", "operation": "invoke", "effect": "effectful"}
+    ]
+    requirements_digest = (
+        "sha256:" + hashlib.sha256(json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
     exact = {
         "bet_id": "BET-IDEMPOTENT",
         "workflow_id": "workflow-idempotent",
@@ -315,19 +317,34 @@ def test_exact_admission_is_idempotent_for_same_identity(tmp_path: Path) -> None
         "capability_requirements_digest": requirements_digest,
     }
     identity = {
-        "bet_id": exact["bet_id"], "packet_id": exact["packet_id"], "packet_hash": exact["packet_hash"],
+        "bet_id": exact["bet_id"],
+        "packet_id": exact["packet_id"],
+        "packet_hash": exact["packet_hash"],
         "task_ref": ".omo/tasks/active/TASK-EXACT-ADAPTER.yaml",
         "instruction_binding": {
-            "instruction_ref": "repo://docs/exact-adapter.md", "instruction_version": "v1",
-            "content_digest": "sha256:" + "b" * 64, "instruction_profile": "executor",
+            "instruction_ref": "repo://docs/exact-adapter.md",
+            "instruction_version": "v1",
+            "content_digest": "sha256:" + "b" * 64,
+            "instruction_profile": "executor",
         },
-        "exact_request_discriminator": "agent-workflow-exact/v1", "exact_request_identity": exact,
-        "source_receipts": [{"capability_id": requirements[0]["capability_id"], "source_digest": "sha256:" + "c" * 64, "receipt_digest": "sha256:" + "d" * 64}],
+        "exact_request_discriminator": "agent-workflow-exact/v1",
+        "exact_request_identity": exact,
+        "source_receipts": [
+            {
+                "capability_id": requirements[0]["capability_id"],
+                "source_digest": "sha256:" + "c" * 64,
+                "receipt_digest": "sha256:" + "d" * 64,
+            }
+        ],
     }
     kwargs = dict(
-        root=tmp_path, task_id="TASK-EXACT-ADAPTER", backend="creator-manual",
-        required_capabilities=["bos-service:runtime.environment.switch"], capability_health=_health(),
-        workflow_run_id="run-idempotent", request_identity=identity,
+        root=tmp_path,
+        task_id="TASK-EXACT-ADAPTER",
+        backend="creator-manual",
+        required_capabilities=["bos-service:runtime.environment.switch"],
+        capability_health=_health(),
+        workflow_run_id="run-idempotent",
+        request_identity=identity,
     )
     first = admit_workflow(**kwargs)
     second = admit_workflow(**kwargs)
@@ -338,10 +355,12 @@ def test_exact_admission_is_idempotent_for_same_identity(tmp_path: Path) -> None
 
 def test_exact_admission_rejects_backend_change_for_same_identity(tmp_path: Path) -> None:
     _task(tmp_path)
-    requirements = [{"capability_id": "bos-service:runtime.environment.switch", "operation": "invoke", "effect": "effectful"}]
-    requirements_digest = "sha256:" + hashlib.sha256(
-        json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
+    requirements = [
+        {"capability_id": "bos-service:runtime.environment.switch", "operation": "invoke", "effect": "effectful"}
+    ]
+    requirements_digest = (
+        "sha256:" + hashlib.sha256(json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    )
     exact = {
         "bet_id": "BET-BACKEND-CONFLICT",
         "workflow_id": "workflow-backend-conflict",
@@ -357,19 +376,34 @@ def test_exact_admission_rejects_backend_change_for_same_identity(tmp_path: Path
         "capability_requirements_digest": requirements_digest,
     }
     identity = {
-        "bet_id": exact["bet_id"], "packet_id": exact["packet_id"], "packet_hash": exact["packet_hash"],
+        "bet_id": exact["bet_id"],
+        "packet_id": exact["packet_id"],
+        "packet_hash": exact["packet_hash"],
         "task_ref": ".omo/tasks/active/TASK-EXACT-ADAPTER.yaml",
         "instruction_binding": {
-            "instruction_ref": "repo://docs/exact-adapter.md", "instruction_version": "v1",
-            "content_digest": "sha256:" + "b" * 64, "instruction_profile": "executor",
+            "instruction_ref": "repo://docs/exact-adapter.md",
+            "instruction_version": "v1",
+            "content_digest": "sha256:" + "b" * 64,
+            "instruction_profile": "executor",
         },
-        "exact_request_discriminator": "agent-workflow-exact/v1", "exact_request_identity": exact,
-        "source_receipts": [{"capability_id": requirements[0]["capability_id"], "source_digest": "sha256:" + "c" * 64, "receipt_digest": "sha256:" + "d" * 64}],
+        "exact_request_discriminator": "agent-workflow-exact/v1",
+        "exact_request_identity": exact,
+        "source_receipts": [
+            {
+                "capability_id": requirements[0]["capability_id"],
+                "source_digest": "sha256:" + "c" * 64,
+                "receipt_digest": "sha256:" + "d" * 64,
+            }
+        ],
     }
     kwargs = dict(
-        root=tmp_path, task_id="TASK-EXACT-ADAPTER", backend="creator-manual",
-        required_capabilities=["bos-service:runtime.environment.switch"], capability_health=_health(),
-        workflow_run_id="run-backend-conflict", request_identity=identity,
+        root=tmp_path,
+        task_id="TASK-EXACT-ADAPTER",
+        backend="creator-manual",
+        required_capabilities=["bos-service:runtime.environment.switch"],
+        capability_health=_health(),
+        workflow_run_id="run-backend-conflict",
+        request_identity=identity,
     )
     admit_workflow(**kwargs)
     with pytest.raises(WorkflowDispatchError, match="conflicting policy"):

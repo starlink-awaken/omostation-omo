@@ -304,7 +304,8 @@ def test_admit_requested_workflow_preserves_exact_capability_identity(
 
 
 def test_admit_workflow_accepts_same_task_promotion_approval_ref(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path,
+    monkeypatch,
 ) -> None:
     approval_ref = ".omo/workers/runs/promotion-approval.yaml"
     _task(tmp_path, approval_ref=approval_ref)
@@ -330,6 +331,7 @@ def test_admit_workflow_accepts_same_task_promotion_approval_ref(
         encoding="utf-8",
     )
     from omo import workflow_dispatch_helpers
+
     monkeypatch.setattr(workflow_dispatch_helpers, "_verify_approval_signature", lambda *_args: None)
 
     admitted = admit_workflow(
@@ -345,7 +347,8 @@ def test_admit_workflow_accepts_same_task_promotion_approval_ref(
 
 
 def test_admit_requested_workflow_accepts_promotion_approval_created_for_planned_task(
-    tmp_path: Path, monkeypatch,
+    tmp_path: Path,
+    monkeypatch,
 ) -> None:
     approval_ref = ".omo/workers/runs/promotion-approval.yaml"
     _task(tmp_path, approval_ref=approval_ref)
@@ -372,6 +375,7 @@ def test_admit_requested_workflow_accepts_promotion_approval_created_for_planned
         encoding="utf-8",
     )
     from omo import workflow_dispatch_helpers
+
     monkeypatch.setattr(workflow_dispatch_helpers, "_verify_approval_signature", lambda *_args: None)
     store = WorkflowMeshStore(tmp_path / ".omo")
     store.append(
