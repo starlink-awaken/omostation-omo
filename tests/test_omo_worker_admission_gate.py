@@ -479,6 +479,33 @@ def test_policy_helper_preserves_legacy_workers_without_new_policy_fields() -> N
     )
 
 
+def test_policy_helper_requires_transport_scope_to_match_task_write_paths() -> None:
+    worker = _worker()
+    task = {
+        "allowed_operation_level": "L1",
+        "write_paths": ["/Users/example/project/.venv"],
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"worker policy denied: worker_id=pi reason=write_scope_mismatch",
+    ):
+        _require_worker_policy(
+            {"default_allowed_operation_level": "L1"},
+            worker,
+            task,
+            allowed_write_paths=["/Users/example/project/other"],
+        )
+    assert (
+        _require_worker_policy(
+            {"default_allowed_operation_level": "L1"},
+            worker,
+            task,
+            allowed_write_paths=["/Users/example/project/.venv"],
+        )
+        == worker
+    )
+
+
 def test_legacy_worker_must_declare_nonempty_required_capabilities() -> None:
     worker = _worker()
 

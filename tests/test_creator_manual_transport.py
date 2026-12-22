@@ -145,6 +145,16 @@ def test_forbidden_path_overlap_is_rejected(tmp_path: Path) -> None:
         transport.prepare()
 
 
+def test_absolute_external_write_scope_is_allowed_but_omo_state_is_not(tmp_path: Path) -> None:
+    external = tmp_path.parent / "world-genesis" / ".venv"
+    request = _request(tmp_path, allowed_write_paths=(str(external),))
+    assert CreatorManualTransport(request, now=lambda: NOW).prepare().state == AWAITING_HUMAN_ACTION
+
+    forbidden = _request(tmp_path, allowed_write_paths=(str(tmp_path / ".omo" / "state"),))
+    with pytest.raises(CreatorManualTransportError, match="write_scope_forbidden_overlap"):
+        CreatorManualTransport(forbidden, now=lambda: NOW).prepare()
+
+
 def test_expired_or_revoked_approval_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(CreatorManualTransportError, match="approval_expired"):
         _transport(tmp_path, approval=_approval(expires="2026-12-21T09:59:59Z")).prepare()

@@ -133,10 +133,25 @@ def _digest_command(command: Sequence[str]) -> str:
     return _digest([str(arg) for arg in command])
 
 
-def _normalise_relative_path(value: str) -> str:
+def _normalise_write_scope_path(value: str, *, workspace_root: Path) -> str:
     raw = str(value).replace("\\", "/").strip()
-    if not raw or raw.startswith("/"):
+    if not raw:
         raise CreatorManualTransportError("write_scope_path_invalid")
+    if raw.startswith("/"):
+        candidate = Path(raw)
+        if candidate.is_symlink():
+            raise CreatorManualTransportError("write_scope_path_symlink")
+        candidate = candidate.resolve(strict=False)
+        blocked_root = workspace_root.resolve(strict=True)
+        for blocked in FORBIDDEN_PATHS:
+            blocked_path = (blocked_root / blocked).resolve(strict=False)
+            if (
+                candidate == blocked_path
+                or blocked_path in candidate.parents
+                or candidate in blocked_path.parents
+            ):
+                raise CreatorManualTransportError("write_scope_forbidden_overlap")
+        return str(candidate)
     path = PurePosixPath(raw)
     if ".." in path.parts:
         raise CreatorManualTransportError("write_scope_path_escape")
@@ -374,8 +389,14 @@ class CreatorManualTransport:
         if not isinstance(request.prompt_digest, str) or not request.prompt_digest.startswith("sha256:"):
             raise CreatorManualTransportError("prompt_digest_invalid")
         command = _validate_command(request.command)
-        allowed = tuple(_normalise_relative_path(value) for value in request.allowed_write_paths)
-        forbidden = tuple(_normalise_relative_path(value) for value in FORBIDDEN_PATHS)
+        allowed = tuple(
+            _normalise_write_scope_path(value, workspace_root=root)
+            for value in request.allowed_write_paths
+        )
+        forbidden = tuple(
+            _normalise_write_scope_path(value, workspace_root=root)
+            for value in FORBIDDEN_PATHS
+        )
         for candidate in allowed:
             if any(_path_overlaps(candidate, blocked) for blocked in forbidden):
                 raise CreatorManualTransportError("write_scope_forbidden_overlap")
