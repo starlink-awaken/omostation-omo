@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -67,15 +67,13 @@ def test_missing_heartbeat_is_not_healthy(tmp_path: Path, dispatch_state: str) -
     ("age_seconds", "expected_health"),
     [(600, "healthy"), (1200, "stale"), (1800, "reclaim_due")],
 )
-def test_existing_heartbeat_thresholds_remain_unchanged(
-    tmp_path: Path, age_seconds: int, expected_health: str
-) -> None:
+def test_existing_heartbeat_thresholds_remain_unchanged(tmp_path: Path, age_seconds: int, expected_health: str) -> None:
     now = "2026-12-20T00:00:00Z"
     _write_dispatch(tmp_path, dispatch_state="active", last_checkpoint_at="2026-12-20T00:00:00Z")
     path = tmp_path / ".omo/workers/runs/dispatch-status-dispatch.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     timestamp = datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(seconds=age_seconds)
-    data["lease"]["last_checkpoint_at"] = timestamp.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    data["lease"]["last_checkpoint_at"] = timestamp.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
     result = scan_runtime_watchdog(tmp_path, now=now)
