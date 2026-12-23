@@ -2,7 +2,7 @@
 type: ssot
 owner: governance-team
 last_updated: 2026-09-04
-last-reviewed: 2026-09-18
+last-reviewed: 2026-12-23
 lifecycle: entry
 status: active
 ---
@@ -45,6 +45,8 @@ uv run python -m omo.cli lint direct-omo-io
 - `src/omo/_shared/`
 
 ## Gotchas
+
+- Dependabot 语言依赖分组仅含 minor/patch（`update-types`），跨大版本单独开 PR；`groups` 配 `patterns: ["*"]` 会绕过 `ignore` 的 semver-major 限制。
 
 - `不要直接写 https://github.com/starlink-awaken/omostation/blob/main/.omo/，状态变更走 OMO CLI/MCP/broker。`
 - `新增治理写面必须同时有 runtime 实现、truth registry、lint/CI 门禁。`

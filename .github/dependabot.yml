@@ -24,6 +24,7 @@ updates:
       python-deps:
         patterns:
           - "*"
+        update-types: ["minor", "patch"]
     ignore:
       - dependency-name: "aetherforge"
       - dependency-name: "agora"
