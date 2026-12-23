@@ -29,3 +29,13 @@ updates:
       - dependency-name: "agora"
       - dependency-name: "bus-foundation"
       - dependency-name: "ecos"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(ci)"
