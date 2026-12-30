@@ -235,9 +235,38 @@ def cmd_logs_audit(
         paths = [p for p in paths if p.stem == consumer or p.stem.replace("-", "_") == consumer]
         if not paths:
             print(f"❌ consumer not found: {consumer}", file=sys.stderr)
+            if metrics and baseline_init is None and baseline_check is None:
+                print(
+                    json.dumps(
+                        {
+                            "generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            "measured": False,
+                            "partial": False,
+                            "reason": "consumer_not_found",
+                            "total_records": 0,
+                            "measured_records": 0,
+                            "unmapped_records": 0,
+                            "invalid_records": 0,
+                            "drift_count": 0,
+                            "drift_count_excluding_locked": 0,
+                            "locked_drift": 0,
+                            "debt_density": None,
+                            "health_grade": None,
+                            "consumers": {},
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        indent=2,
+                    )
+                )
+                return 2
             return 1
 
     total_records = 0
+    measured_records = 0
+    unmapped_records = 0
+    invalid_records = 0
+    metrics_only = metrics and baseline_init is None and baseline_check is None
     # 按 schema_name 累计 drift (而非按文件名, baseline 用 schema 维度更稳定)
     drift_by_consumer: dict[str, int] = {}
     file_results: list[tuple[Path, str, int, int]] = []  # (path, schema_name, drift, parse_errors)
@@ -248,7 +277,10 @@ def cmd_logs_audit(
         total_records += len(records)
         schema_name = _infer_schema_name(p.stem)
         if not schema_name:
-            print(f"⚠️  {p.stem}: no schema mapped, skipping SSOT check")
+            unmapped_records += len(records)
+            print(
+                f"⚠️  {p.stem}: no schema mapped, skipping SSOT check", file=sys.stderr if metrics_only else sys.stdout
+            )
             continue
         # Round 11 /simplify 修: 单 pass 累计 drift + parse_errors (vs 旧版 2 次遍历)
         required = set(SCHEMA_REGISTRY[schema_name].model_fields.keys())
@@ -260,6 +292,8 @@ def cmd_logs_audit(
             if set(r.keys()) != required and not required.issubset(r.keys()):
                 # 仅当缺字段时报 (多余字段允许, forward compat)
                 failures += 1
+        measured_records += len(records) - parse_errors
+        invalid_records += parse_errors
         file_results.append((p, schema_name, failures, parse_errors))
         drift_by_consumer[schema_name] = drift_by_consumer.get(schema_name, 0) + failures
 
@@ -340,16 +374,17 @@ def cmd_logs_audit(
         return 0
 
     # ── 模式 3: 默认 (无 baseline) ──
-    total_failures = 0
-    for p, schema_name, failures, parse_errors in file_results:
-        if failures or parse_errors:
-            print(
-                f"❌ {p.stem} ({schema_name}): {failures} schema drift, "
-                f"{parse_errors} parse errors (out of {len(AppendOnlyLog(p).read_all())} records)"
-            )
-            total_failures += failures
-        else:
-            print(f"✅ {p.stem} ({schema_name}): {len(AppendOnlyLog(p).read_all()):,} records 符合 SSOT")
+    total_failures = sum(failures for _, _, failures, _ in file_results)
+    # --metrics promises machine-readable stdout. Avoid a second pass over live logs.
+    if not metrics:
+        for p, schema_name, failures, parse_errors in file_results:
+            if failures or parse_errors:
+                print(
+                    f"❌ {p.stem} ({schema_name}): {failures} schema drift, "
+                    f"{parse_errors} parse errors (out of {len(AppendOnlyLog(p).read_all())} records)"
+                )
+            else:
+                print(f"✅ {p.stem} ({schema_name}): {len(AppendOnlyLog(p).read_all()):,} records 符合 SSOT")
 
     # Round 40 P0: --exclude-locked flag 区分历史锁 vs 新债 (默认 True)
     # 历史锁消费者: omo_history (R14 之前的 1100+ 老 record 永久锁住)
@@ -367,9 +402,15 @@ def cmd_logs_audit(
     if metrics:
         from datetime import datetime as _dt
 
-        # Round 40 P0: 基于"新债"算 density (排除历史锁)
-        density = new_debt_drift / total_records if total_records > 0 else 0.0
-        if density <= 0.01:
+        # Only evaluated, mapped records may contribute to this density.
+        # Unknown schema/non-object rows remain explicit coverage gaps, never clean rows.
+        measured = measured_records > 0
+        partial = bool(unmapped_records or invalid_records)
+        density = new_debt_drift / measured_records if measured else None
+        if density is None:
+            grade = None
+            exit_code = 2
+        elif density <= 0.01:
             grade = "R0"
             exit_code = 0
         elif density <= 0.05:
@@ -389,17 +430,23 @@ def cmd_logs_audit(
             exit_code = 2
         metrics_payload = {
             "generated_at": _dt.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "measured": measured,
+            "partial": partial,
+            "reason": ("no_mapped_records" if not measured else "unmapped_or_invalid_records" if partial else None),
+            "measured_records": measured_records,
+            "unmapped_records": unmapped_records,
+            "invalid_records": invalid_records,
             "drift_count": total_failures,
             "drift_count_excluding_locked": new_debt_drift,
             "locked_drift": locked_drift,
             "total_records": total_records,
-            "debt_density": round(density, 6),
+            "debt_density": round(density, 6) if density is not None else None,
             "health_grade": grade,
             "consumers": dict(sorted(drift_by_consumer.items())),
         }
-        print("\n📊 §17 metrics (Round 40 P0, --exclude-locked 默认 True):")
         print(json.dumps(metrics_payload, indent=2, ensure_ascii=False, sort_keys=True))
-        return exit_code
+        # A grade calculated over only a subset is not a completed audit.
+        return 2 if not measured or partial else exit_code
 
     print(f"\n总计: {total_records:,} records, {total_failures} 漂移")
     if total_failures:
@@ -445,7 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument(
         "--metrics",
         action="store_true",
-        help="输出 §17 度量 JSON + R0-R5 健康度评分 (Round 39 P0, 与 baseline 互斥)",
+        help="输出单一 §17 JSON; 未测成或部分未测成 exit 2 (与 baseline 互斥)",
     )
     au.add_argument(
         "--exclude-locked",
