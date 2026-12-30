@@ -74,6 +74,16 @@ def _incomplete_task(task_id: str, reason: str) -> ValueError:
     return ValueError(f"planned task ingress incomplete: {task_id}; {reason}; reconcile original task before retry")
 
 
+def _task_lifecycle_dirs(omo_dir: Path) -> tuple[Path, ...]:
+    return (
+        *(
+            omo_dir / "tasks" / group
+            for group in ("planned", "active", "blocked", "done", "remediation", "archived/done", "closed")
+        ),
+        _done_task_group_dir("done", omo_dir.parent),
+    )
+
+
 def _unindexed_creation_ids(omo_dir: Path, task_id: str, source_ref: str) -> set[str]:
     """Find task identities even if ingress registry publication was interrupted.
 
@@ -81,14 +91,7 @@ def _unindexed_creation_ids(omo_dir: Path, task_id: str, source_ref: str) -> set
     or reconstruct tasks from this lookup. A missing index is not absence.
     """
     ids: set[str] = set()
-    task_dirs = (
-        *(
-            omo_dir / "tasks" / group
-            for group in ("planned", "active", "blocked", "done", "remediation", "archived/done", "closed")
-        ),
-        _done_task_group_dir("done", omo_dir.parent),
-    )
-    for directory in task_dirs:
+    for directory in _task_lifecycle_dirs(omo_dir):
         for path in directory.rglob("*.yaml"):
             task = _load_yaml(path)
             metadata = task.get("metadata")
@@ -108,6 +111,18 @@ def _unindexed_creation_ids(omo_dir: Path, task_id: str, source_ref: str) -> set
             existing_id = artifact.get("task_id")
             if not isinstance(existing_id, str) or not existing_id:
                 raise _incomplete_task(task_id, "source artifact has no valid task ID")
+            ids.add(existing_id)
+    # Mutation evidence survives some cleanup/migration paths. Its original
+    # task ID also reserves the source even when all other records are absent.
+    for row in read_jsonl(_mutation_log_path(omo_dir)):
+        if not isinstance(row, dict) or "raw" in row:
+            raise _incomplete_task(task_id, "mutation evidence invalid")
+        if row.get("action") != "create_planned_task":
+            continue
+        if row.get("task_id") == task_id or (source_ref and row.get("source_ref") == source_ref):
+            existing_id = row.get("task_id")
+            if not isinstance(existing_id, str) or not existing_id:
+                raise _incomplete_task(task_id, "source mutation has no valid task ID")
             ids.add(existing_id)
     return ids
 
