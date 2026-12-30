@@ -4,6 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -15,7 +19,9 @@ from .omo_ingress import (
     update_done_task_evidence_paths,
     update_planned_task_evidence_paths,
 )
-from .omo_paths import find_omo_dir
+from .omo_ingress_paths import _delivery_root
+from .omo_ingress_task_lookup import lookup_task_source
+from .omo_paths import STATE_ROOT_ENV, find_omo_dir, state_root
 
 
 def _utc_now() -> str:
@@ -41,6 +47,8 @@ def _resolve_omo_dir(raw: str | None) -> Path:
     """Resolve an explicit task state root when supplied."""
     if raw:
         return Path(raw).expanduser().absolute()
+    if os.environ.get(STATE_ROOT_ENV):
+        return state_root() / ".omo"
     return _find_omo_dir()
 
 
@@ -131,16 +139,46 @@ def cmd_task_create(
             "created_at": _utc_now(),
         },
     }
-    created = create_planned_task(
-        omo_dir,
-        task_data=task_data,
-        ingress_plane="projects/omo",
-        source_ref=source_ref or f"omo:task:create:{task_id}",
-    )
+    stable_source = source_ref or f"omo:task:create:{task_id}"
+    try:
+        created = create_planned_task(
+            omo_dir,
+            task_data=task_data,
+            ingress_plane="projects/omo",
+            source_ref=stable_source,
+        )
+    except ValueError as exc:
+        print(f"Task creation rejected: {exc}. Inspect source_ref before retry: {stable_source}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(
+            f"Task creation outcome unknown ({type(exc).__name__}). Inspect source_ref before retry: {stable_source}",
+            file=sys.stderr,
+        )
+        return 1
     print(f"Created governed task: {omo_dir / 'tasks' / 'planned' / f'{task_id}.yaml'}")
-    print(f"Ingress artifact: {omo_dir / '_delivery' / 'ingress' / 'tasks' / f'{task_id}.yaml'}")
+    print(f"Ingress artifact: {_delivery_root(omo_dir) / 'tasks' / f'{task_id}.yaml'}")
     print(f"Task ID: {created['id']}")
     return 0
+
+
+_LOOKUP_EXIT_CODES = {"complete": 0, "not_found": 3, "unknown": 4, "incomplete": 5, "conflict": 6}
+
+
+def cmd_task_lookup(omo_dir: Path, source_ref: str, *, json_output: bool = False) -> int:
+    try:
+        receipt = lookup_task_source(omo_dir, source_ref)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if json_output:
+        print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
+    else:
+        print(f"Source readback: {receipt['status']} ({receipt['reason']})")
+        print("Task IDs:", ", ".join(receipt["task_ids"]) or "-")
+        if "artifact_path" in receipt:
+            print("Expected ingress artifact:", receipt["artifact_path"])
+    return _LOOKUP_EXIT_CODES[receipt["status"]]
 
 
 def cmd_task_done(omo_dir: Path, task_id: str) -> int:
@@ -239,13 +277,18 @@ def cmd_task_repair_approval(
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, on_mutation: Callable[[Path], None] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="omo task", description="OMO task browser")
     sub = parser.add_subparsers(dest="command")
 
     tl = sub.add_parser("list", help="List tasks")
     _add_omo_dir_arg(tl)
     tl.add_argument("--status", "-s", choices=["active", "planned", "done"], help="Filter by status")
+
+    lookup = sub.add_parser("lookup", help="Read native source identity and original creation evidence")
+    _add_omo_dir_arg(lookup)
+    lookup.add_argument("--source-ref", required=True, help="Stable ingress source reference")
+    lookup.add_argument("--json", action="store_true", help="Emit one machine-readable receipt")
 
     tc = sub.add_parser("create", help="Create a new task")
     _add_omo_dir_arg(tc)
@@ -276,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
         "--evidence-required",
         dest="evidence_required",
         action="append",
+        required=True,
         help="Evidence requirement; repeatable",
     )
     tc.add_argument("--task-type", default="feature", help="Task type")
@@ -335,8 +379,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "list":
         return cmd_task_list(omo_dir, args.status)
-    elif args.command == "create":
-        return cmd_task_create(
+    if args.command == "lookup":
+        return cmd_task_lookup(omo_dir, args.source_ref, json_output=args.json)
+    if args.command == "create":
+        rc = cmd_task_create(
             omo_dir,
             title=args.title,
             desc=args.desc,
@@ -352,30 +398,34 @@ def main(argv: list[str] | None = None) -> int:
             source_ref=args.source_ref,
         )
     elif args.command == "done":
-        return cmd_task_done(omo_dir, args.task_id)
+        rc = cmd_task_done(omo_dir, args.task_id)
     elif args.command == "refresh-evidence":
-        return cmd_task_refresh_evidence(
+        rc = cmd_task_refresh_evidence(
             omo_dir,
             task_id=args.task_id,
             evidence_paths=args.evidence_paths,
             source_ref=args.source_ref,
         )
     elif args.command == "add-evidence":
-        return cmd_task_add_evidence(
+        rc = cmd_task_add_evidence(
             omo_dir,
             task_id=args.task_id,
             evidence_paths=args.evidence_paths,
             source_ref=args.source_ref,
         )
     elif args.command == "repair-approval":
-        return cmd_task_repair_approval(
+        rc = cmd_task_repair_approval(
             omo_dir,
             task_id=args.task_id,
             source_ref=args.source_ref,
         )
 
-    parser.print_help()
-    return 1
+    else:
+        parser.print_help()
+        return 1
+    if rc == 0 and on_mutation is not None:
+        on_mutation(omo_dir)
+    return rc
 
 
 if __name__ == "__main__":
