@@ -17,7 +17,7 @@ dependencies = [
     "openai>=3.74.1",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.5",
-    "fastmcp>=4.2.10",
+    "fastmcp>=4.2.11",
 ]
 
 [project.optional-dependencies]
