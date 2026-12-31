@@ -3,8 +3,9 @@
 
 Watches a personal-signals directory (default ~/.codebuddy/personal-signals)
 for new/updated files, publishes a `mesh:personal:signal` bus event per new
-file, and tracks a processed watermark so re-runs never re-publish. Mirrors the
-event-ingest-adapter publish pattern (bus_foundation facade, idempotent).
+file, and tracks a processed watermark so unchanged files are not re-published.
+The legacy watermark records attempted processing, not confirmed delivery.
+Report source, watermark and publish outcomes separately.
 
 Input channel (WP-D): 个人文件 → 事件中心 → resident agents 可订阅。
 """
@@ -30,12 +31,19 @@ EVENTS_JSONL = WORKSPACE / ".omo" / "_knowledge" / "workflow-mesh" / "events.jso
 PERSONAL_SIGNAL_TYPE = "PersonalSignal"
 
 
-def _load_watermark() -> dict[str, str]:
+def _load_watermark() -> tuple[dict[str, str], str]:
+    """Distinguish an initial run from unreadable/corrupt persisted state."""
     try:
         data = json.loads(write_path(WATERMARK_FILE).read_text(encoding="utf-8"))
-        return {k: v for k, v in data.items() if isinstance(v, str)}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    except FileNotFoundError:
+        return {}, "absent"
+    except OSError:
+        return {}, "unavailable"
+    except (UnicodeError, json.JSONDecodeError):
+        return {}, "invalid"
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        return {}, "invalid"
+    return data, "available"
 
 
 def _save_watermark(processed: dict[str, str]) -> None:
@@ -93,18 +101,64 @@ def _append_to_events_jsonl(payload: dict[str, Any], trace_id: str) -> None:
 
 
 def poll(*, signals_dir: Path, dry_run: bool = False) -> dict[str, Any]:
-    watermark = _load_watermark()
-    files = sorted(signals_dir.glob("*.md"))
-    new_files = [p for p in files if (digest := _file_digest(p)) is not None and watermark.get(p.name) != digest]
-    report: dict[str, Any] = {"scanned": len(files), "new": len(new_files), "published": 0}
-    for path in new_files:
-        digest = _file_digest(path)
+    watermark, watermark_status = _load_watermark()
+    report: dict[str, Any] = {
+        "status": "ok",
+        "source_status": "available",
+        "watermark_status": watermark_status,
+        "dry_run": dry_run,
+        "scanned": 0,
+        "not_evaluated": 0,
+        "new": 0,
+        "unchanged": 0,
+        "unreadable": 0,
+        "unstable": 0,
+        "published": 0,
+        "publish_failed": 0,
+        "publish_failed_watermarked": 0,
+        "event_append_failed": 0,
+        "watermark_saved": False,
+        "watermark_write_status": "not_attempted",
+    }
+    try:
+        files = sorted(p for p in signals_dir.iterdir() if p.name.endswith(".md"))
+    except FileNotFoundError:
+        report.update(status="unavailable", source_status="missing")
+        return report
+    except OSError:
+        report.update(status="unavailable", source_status="unavailable")
+        return report
+    report["scanned"] = len(files)
+    report["not_evaluated"] = len(files)
+    # Never reinterpret corrupt persistent state as a new installation.
+    if watermark_status in {"unavailable", "invalid"}:
+        report["status"] = "unavailable"
+        return report
+
+    for path in files:
+        report["not_evaluated"] -= 1
         try:
+            before = path.stat()
+            digest = _file_digest(path)
             st = path.stat()
         except OSError:
+            report["unreadable"] += 1
             continue
         if digest is None:
+            report["unreadable"] += 1
             continue
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
+            st.st_dev,
+            st.st_ino,
+            st.st_size,
+            st.st_mtime_ns,
+        ):
+            report["unstable"] += 1
+            continue
+        if watermark.get(path.name) == digest:
+            report["unchanged"] += 1
+            continue
+        report["new"] += 1
         payload = {
             "source": "personal-signals",
             "file": path.name,
@@ -115,13 +169,33 @@ def poll(*, signals_dir: Path, dry_run: bool = False) -> dict[str, Any]:
         trace_id = f"personal-signal:{path.stem}"
         if dry_run:
             print(f"  [dry-run] {path.name} → {TOPIC}")
-        elif _publish(TOPIC, payload, trace_id):
+            continue
+        if _publish(TOPIC, payload, trace_id):
             report["published"] += 1
-            # 同时进入 daemon 统一事件流 (sediment 会沉淀为知识草稿)
-            _append_to_events_jsonl(payload, trace_id)
+            try:
+                _append_to_events_jsonl(payload, trace_id)
+            except OSError:
+                # The publish call returned, but the local event append did not.
+                # Preserve the existing no-watermark-on-append-failure behavior.
+                report["event_append_failed"] += 1
+                report["status"] = "degraded"
+                return report
+        else:
+            report["publish_failed"] += 1
+        # Existing attempted-processing policy: failed publishes are watermarked
+        # to avoid unbounded duplicate/retry traffic. Their failure stays visible.
         watermark[path.name] = digest
     if not dry_run:
-        _save_watermark(watermark)
+        try:
+            _save_watermark(watermark)
+        except OSError:
+            report.update(status="degraded", watermark_write_status="failed")
+            return report
+        report["watermark_saved"] = True
+        report["watermark_write_status"] = "saved"
+        report["publish_failed_watermarked"] = report["publish_failed"]
+    if report["unreadable"] or report["unstable"] or report["publish_failed"]:
+        report["status"] = "degraded"
     return report
 
 
@@ -132,7 +206,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     report = poll(signals_dir=args.signals_dir, dry_run=args.dry_run)
     print(json.dumps(report, indent=2))
-    return 0
+    return 0 if report["status"] == "ok" else 1
 
 
 if __name__ == "__main__":

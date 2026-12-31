@@ -151,3 +151,94 @@ def test_poll_does_not_watermark_unreadable_file(signals_dir: Path, monkeypatch:
     watermark = json.loads(signals.WATERMARK_FILE.read_text(encoding="utf-8"))
     assert "good.md" in watermark
     assert "bad.md" not in watermark
+
+
+def test_missing_source_is_not_empty(signals_dir, monkeypatch):
+    missing = signals_dir / "missing"
+    monkeypatch.setattr(signals, "_publish", lambda *args: pytest.fail("unexpected publish"))
+    report = signals.poll(signals_dir=missing)
+    assert report["status"] == "unavailable"
+    assert report["source_status"] == "missing"
+    assert report["watermark_saved"] is False
+    assert signals.main(["--signals-dir", str(missing)]) == 1
+
+
+def test_empty_source_is_observed_empty(signals_dir):
+    report = signals.poll(signals_dir=signals_dir, dry_run=True)
+    assert report["status"] == "ok"
+    assert report["source_status"] == "available"
+    assert report["scanned"] == report["not_evaluated"] == 0
+    assert report["watermark_status"] == "absent"
+    assert not signals.WATERMARK_FILE.exists()
+
+
+@pytest.mark.parametrize("raw", ["{broken", "[]", '{"idea.md": 1}'])
+def test_corrupt_watermark_preserved_without_replay(signals_dir, monkeypatch, raw):
+    (signals_dir / "idea.md").write_text("# idea", encoding="utf-8")
+    signals.WATERMARK_FILE.parent.mkdir(parents=True)
+    signals.WATERMARK_FILE.write_text(raw)
+    monkeypatch.setattr(signals, "_publish", lambda *args: pytest.fail("unexpected publish"))
+    report = signals.poll(signals_dir=signals_dir)
+    assert report["status"] == "unavailable"
+    assert report["watermark_status"] == "invalid"
+    assert report["not_evaluated"] == report["scanned"] == 1
+    assert signals.WATERMARK_FILE.read_text() == raw
+
+
+def test_failed_publish_is_explicitly_watermarked(signals_dir, monkeypatch):
+    (signals_dir / "idea.md").write_text("# idea", encoding="utf-8")
+    monkeypatch.setattr(signals, "_publish", lambda *args: False)
+    report = signals.poll(signals_dir=signals_dir)
+    assert report["status"] == "degraded"
+    assert report["publish_failed"] == report["publish_failed_watermarked"] == 1
+    assert report["watermark_write_status"] == "saved"
+    assert report["published"] == 0
+    assert signals.poll(signals_dir=signals_dir)["unchanged"] == 1
+
+
+def test_event_append_failure_leaves_remaining_unmeasured(signals_dir, monkeypatch):
+    for name in ("a.md", "b.md"):
+        (signals_dir / name).write_text("# fixture", encoding="utf-8")
+    monkeypatch.setattr(signals, "_publish", lambda *args: True)
+
+    def fail(*args):
+        raise OSError("fixture append failure")
+
+    monkeypatch.setattr(signals, "_append_to_events_jsonl", fail)
+    report = signals.poll(signals_dir=signals_dir)
+    assert report["status"] == "degraded"
+    assert report["published"] == report["event_append_failed"] == 1
+    assert report["not_evaluated"] == 1
+    assert not report["watermark_saved"]
+    assert not signals.WATERMARK_FILE.exists()
+
+
+def test_watermark_write_failure_distinguished_from_publish(signals_dir, monkeypatch):
+    (signals_dir / "idea.md").write_text("# idea", encoding="utf-8")
+    monkeypatch.setattr(signals, "_publish", lambda *args: False)
+
+    def fail(*args):
+        raise OSError("fixture save failure")
+
+    monkeypatch.setattr(signals, "_save_watermark", fail)
+    report = signals.poll(signals_dir=signals_dir)
+    assert report["status"] == "degraded"
+    assert report["watermark_write_status"] == "failed"
+    assert report["publish_failed"] == 1 and report["publish_failed_watermarked"] == 0
+
+
+def test_file_changed_during_read_not_processed(signals_dir, monkeypatch):
+    signal = signals_dir / "idea.md"
+    signal.write_text("# idea", encoding="utf-8")
+    read = signals._file_digest
+
+    def change_file(path):
+        result = read(path)
+        path.write_text("# different size fixture", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(signals, "_file_digest", change_file)
+    monkeypatch.setattr(signals, "_publish", lambda *args: pytest.fail("unstable fixture"))
+    report = signals.poll(signals_dir=signals_dir, dry_run=True)
+    assert report["unstable"] == 1 and report["status"] == "degraded"
+    assert report["new"] == 0 and not report["watermark_saved"]
